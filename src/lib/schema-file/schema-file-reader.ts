@@ -10,8 +10,8 @@ import type { DBRelationship } from '@/lib/domain/db-relationship';
 import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
 import type { Diagram } from '@/lib/domain/diagram';
 import type { Note } from '@/lib/domain/note';
+import { arrangeUnpositionedTables } from '@/lib/table-layout/table-layout';
 import { generateId } from '@/lib/utils';
-import { arrangeUnpositionedTables } from './schema-file-layout';
 import {
     databaseTypeFromModel,
     LAYOUT_KEYS,

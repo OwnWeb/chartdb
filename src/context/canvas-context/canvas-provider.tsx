@@ -1,6 +1,7 @@
 import React, {
     type ReactNode,
     useCallback,
+    useMemo,
     useState,
     useEffect,
     useRef,
@@ -9,8 +10,12 @@ import type { CanvasContext, CanvasEvent } from './canvas-context';
 import { canvasContext } from './canvas-context';
 import { useChartDB } from '@/hooks/use-chartdb';
 import { adjustTablePositions } from '@/lib/domain/db-table';
+import { relationshipLaneOffsets } from '@/lib/table-layout/table-links';
 import { useReactFlow } from '@xyflow/react';
-import { findOverlappingTables } from '@/pages/editor-page/canvas/canvas-utils';
+import {
+    findOverlappingTables,
+    relationshipEdgeOffset,
+} from '@/pages/editor-page/canvas/canvas-utils';
 import type { Graph } from '@/lib/graph';
 import { createGraph } from '@/lib/graph';
 import { useDiagramFilter } from '../diagram-filter-context/use-diagram-filter';
@@ -41,7 +46,7 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
         loading: filterLoading,
         hasActiveFilter,
     } = useDiagramFilter();
-    const { showDBViews } = useLocalConfig();
+    const { showDBViews, showCardinality } = useLocalConfig();
     const { fitView, screenToFlowPosition, setNodes } = useReactFlow();
     const [overlapGraph, setOverlapGraph] =
         useState<Graph<string>>(createGraph());
@@ -83,6 +88,34 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
         }
     }, [filterLoading, diagramId, hasActiveFilter]);
 
+    const visibleTables = useMemo(
+        () =>
+            tables.filter(
+                (table) =>
+                    filterTable({
+                        table: {
+                            id: table.id,
+                            schema: table.schema,
+                        },
+                        filter,
+                        options: {
+                            defaultSchema: defaultSchemas[databaseType],
+                        },
+                    }) && (showDBViews ? true : !table.isView)
+            ),
+        [tables, filter, databaseType, showDBViews]
+    );
+
+    const relationshipLanes = useMemo(
+        () =>
+            relationshipLaneOffsets({
+                tables: visibleTables,
+                relationships,
+                stub: relationshipEdgeOffset(0, showCardinality),
+            }),
+        [visibleTables, relationships, showCardinality]
+    );
+
     const reorderTables = useCallback(
         (
             options: { updateHistory?: boolean } = {
@@ -91,19 +124,7 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
         ) => {
             const newTables = adjustTablePositions({
                 relationships,
-                tables: tables.filter(
-                    (table) =>
-                        filterTable({
-                            table: {
-                                id: table.id,
-                                schema: table.schema,
-                            },
-                            filter,
-                            options: {
-                                defaultSchema: defaultSchemas[databaseType],
-                            },
-                        }) && (showDBViews ? true : !table.isView)
-                ),
+                tables: visibleTables,
                 areas,
                 mode: 'all',
             });
@@ -140,16 +161,7 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
                 });
             }, 500);
         },
-        [
-            filter,
-            relationships,
-            tables,
-            updateTablesState,
-            fitView,
-            databaseType,
-            areas,
-            showDBViews,
-        ]
+        [relationships, visibleTables, updateTablesState, fitView, areas]
     );
 
     const startFloatingEdgeCreation: CanvasContext['startFloatingEdgeCreation'] =
@@ -245,6 +257,7 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
                 showCreateRelationshipNode,
                 hideCreateRelationshipNode,
                 events,
+                relationshipLanes,
             }}
         >
             {children}

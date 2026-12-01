@@ -113,3 +113,18 @@ export const findOverlappingTables = ({
 
     return graph;
 };
+
+const EDGE_OFFSET_STEP = 14;
+/** The cardinality marker takes this many steps along a table. */
+const CARDINALITY_MARKER_STEPS = 1.5;
+
+/**
+ * How far a relationship edge leaves its table before it turns. The links
+ * between the same two tables are numbered, each one turns a step further.
+ */
+export const relationshipEdgeOffset = (
+    edgeNumber: number,
+    showCardinality: boolean
+): number =>
+    (edgeNumber + 1 + (showCardinality ? CARDINALITY_MARKER_STEPS : 0)) *
+    EDGE_OFFSET_STEP;

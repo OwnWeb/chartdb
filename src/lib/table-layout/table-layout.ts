@@ -1,21 +1,14 @@
 import type { DBRelationship } from '@/lib/domain/db-relationship';
-import {
-    calcTableHeight,
-    getTableDimensions,
-    type DBTable,
-} from '@/lib/domain/db-table';
-import {
-    arrangeInColumns,
-    COLUMN_GAP,
-    ROW_GAP,
-} from './schema-file-column-layout';
+import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
+import { arrangeInColumns, COLUMN_GAP, ROW_GAP } from './column-layout';
 import {
     boxesOverlap,
     type Box,
     type LayoutLink,
     type Point,
     type Size,
-} from './schema-file-layout-cost';
+} from './relationship-route';
+import { linksBetween } from './table-links';
 
 const TABLE_GAP: Size = { width: COLUMN_GAP, height: ROW_GAP };
 /** Distance between two positions tried around the wanted one. */
@@ -26,9 +19,9 @@ const ORIGIN: Point = { x: 0, y: 0 };
 type PlacedBoxes = (Box | undefined)[];
 
 /**
- * Gives a position to the tables that have none in the schema file: linked
- * tables close to each other, no overlap. Positioned tables never move, the
- * others are placed around them.
+ * Gives a position to the tables that have none: linked tables close to each
+ * other, no overlap. Positioned tables never move, the others are placed
+ * around them.
  */
 export const arrangeUnpositionedTables = ({
     tables,
@@ -67,58 +60,6 @@ export const arrangeUnpositionedTables = ({
             ? table
             : { ...table, x: placed[index]!.x, y: placed[index]!.y }
     );
-};
-
-/**
- * calcTableHeight is the only code that knows the height of a header and of
- * a row: the middle of a field is read from the height of shorter tables.
- */
-const fieldAnchorY = (table: DBTable, fieldId: string): number => {
-    const fieldIndex = Math.max(
-        0,
-        table.fields.findIndex((field) => field.id === fieldId)
-    );
-    const heightOfFirstFields = (fieldCount: number) =>
-        calcTableHeight({
-            ...table,
-            fields: table.fields.slice(0, fieldCount),
-            expanded: true,
-        });
-
-    return Math.min(
-        (heightOfFirstFields(fieldIndex) +
-            heightOfFirstFields(fieldIndex + 1)) /
-            2,
-        calcTableHeight(table)
-    );
-};
-
-const linksBetween = (
-    tables: DBTable[],
-    relationships: DBRelationship[]
-): LayoutLink[] => {
-    const indexById = new Map(tables.map((table, index) => [table.id, index]));
-
-    return relationships.flatMap((relationship) => {
-        const source = indexById.get(relationship.sourceTableId);
-        const target = indexById.get(relationship.targetTableId);
-        if (source === undefined || target === undefined || source === target) {
-            return [];
-        }
-
-        return {
-            source,
-            target,
-            sourceAnchorY: fieldAnchorY(
-                tables[source],
-                relationship.sourceFieldId
-            ),
-            targetAnchorY: fieldAnchorY(
-                tables[target],
-                relationship.targetFieldId
-            ),
-        };
-    });
 };
 
 /** Unplaced tables, grouped when a chain of links joins them. */

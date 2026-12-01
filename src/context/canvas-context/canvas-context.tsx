@@ -77,6 +77,11 @@ export interface CanvasContext {
     }) => void;
     hideCreateRelationshipNode: () => void;
     events: EventEmitter<CanvasEvent>;
+    /**
+     * How far each relationship moves sideways to get a lane of its own, by
+     * relationship id. A relationship alone in its corridor has no entry.
+     */
+    relationshipLanes: Map<string, number>;
 }
 
 export const canvasContext = createContext<CanvasContext>({
@@ -100,4 +105,5 @@ export const canvasContext = createContext<CanvasContext>({
     showCreateRelationshipNode: emptyFn,
     hideCreateRelationshipNode: emptyFn,
     events: new EventEmitter(),
+    relationshipLanes: new Map(),
 });

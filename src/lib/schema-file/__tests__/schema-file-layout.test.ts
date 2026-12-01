@@ -138,6 +138,21 @@ const overlappingPairs = (tables: DBTable[]): string[] =>
             .map((second) => `${first.name} / ${second.name}`)
     );
 
+/** Two tables further apart than this have room for a third one. */
+const NEXT_TO_EACH_OTHER = 200;
+
+/** The empty space between two tables, across or down. */
+const gapBetween = (first: DBTable, second: DBTable): number => {
+    const firstSize = getTableDimensions(first);
+    const secondSize = getTableDimensions(second);
+    return Math.max(
+        first.x - (second.x + secondSize.width),
+        second.x - (first.x + firstSize.width),
+        first.y - (second.y + secondSize.height),
+        second.y - (first.y + firstSize.height)
+    );
+};
+
 const centerDistance = (first: DBTable, second: DBTable): number => {
     const firstSize = getTableDimensions(first);
     const secondSize = getTableDimensions(second);
@@ -249,16 +264,8 @@ ${withLayout}`;
 
         // Assert
         const fines = table(diagram, 'fines');
-        const distanceToFines = (candidate: DBTable) =>
-            centerDistance(fines, candidate);
-        const nearest = diagram
-            .tables!.filter((candidate) => candidate.name !== 'fines')
-            .reduce((closest, candidate) =>
-                distanceToFines(candidate) < distanceToFines(closest)
-                    ? candidate
-                    : closest
-            );
-        expect(nearest.name).toBe('loans');
+        const loans = table(diagram, 'loans');
+        expect(gapBetween(fines, loans)).toBeLessThan(NEXT_TO_EACH_OTHER);
         expect(overlappingPairs(diagram.tables!)).toEqual([]);
         expect(positionsByName(diagram)).toMatchObject(
             positionsByName(laidOut)

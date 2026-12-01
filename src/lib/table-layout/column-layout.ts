@@ -1,18 +1,19 @@
-import {
-    layoutCost,
-    type Box,
-    type LayoutLink,
-    type Size,
-} from './schema-file-layout-cost';
+import { layoutCost } from './layout-cost';
+import type { Box, LayoutLink, Size } from './relationship-route';
 
 /** Room between two columns, where the relationship lines turn. */
 export const COLUMN_GAP = 160;
 export const ROW_GAP = 60;
 /**
- * Bounds the search on a large schema: every candidate layout draws all the
- * links again, and the first opening of a file should not take minutes.
+ * Bounds the search on a large schema: every candidate layout draws its
+ * links again, and arranging a diagram should not take minutes.
  */
-const MAX_LINKS_DRAWN_TO_REFINE = 400_000;
+const MAX_LINKS_DRAWN = 250_000;
+
+/** What is left of MAX_LINKS_DRAWN, shared by the whole search. */
+interface SearchBudget {
+    linksLeft: number;
+}
 
 /** Tables by index, stacked in columns laid out from left to right. */
 type Columns = number[][];
@@ -108,35 +109,95 @@ const columnsWithTableMoved = (columns: Columns, table: number): Columns[] => {
 const arrangementCost = (
     columns: Columns,
     sizes: Size[],
-    links: LayoutLink[]
+    links: LayoutLink[],
+    budget?: SearchBudget
 ): number => {
     const boxes = boxesOfColumns(columns, sizes);
     const drawnLinks = links.filter(
         (link) => boxes[link.source] && boxes[link.target]
     );
+    if (budget) {
+        budget.linksLeft -= drawnLinks.length;
+    }
     return layoutCost(boxes, drawnLinks);
 };
 
-const cheapest = (
+interface Arrangement {
+    columns: Columns;
+    cost: number;
+}
+
+const cheapest = (arrangements: Arrangement[]): Arrangement =>
+    arrangements.reduce((best, candidate) =>
+        candidate.cost < best.cost ? candidate : best
+    );
+
+const cheapestColumns = (
     candidates: Columns[],
     sizes: Size[],
-    links: LayoutLink[]
-): { columns: Columns; cost: number } =>
-    candidates
-        .map((columns) => ({
+    links: LayoutLink[],
+    budget: SearchBudget
+): Arrangement =>
+    cheapest(
+        candidates.map((columns) => ({
             columns,
-            cost: arrangementCost(columns, sizes, links),
+            cost: arrangementCost(columns, sizes, links, budget),
         }))
-        .reduce((best, candidate) =>
-            candidate.cost < best.cost ? candidate : best
-        );
+    );
 
-/** Adds the tables one by one, each at the place that costs the least. */
-const growColumns = (sizes: Size[], links: LayoutLink[]): Columns =>
-    tablesFromHub(sizes.length, links).reduce<Columns>(
+/**
+ * A place found without drawing anything: the shorter of the columns next to
+ * a table it is linked to, where the link stays clear of the other tables.
+ */
+const withTableNextToLinkedOne = (
+    columns: Columns,
+    table: number,
+    sizes: Size[],
+    links: LayoutLink[]
+): Columns => {
+    const linked = linkedTables(sizes.length, links)[table];
+    const linkedColumn = columns.findIndex((column) =>
+        column.some((other) => linked.includes(other))
+    );
+    const nearbyColumns = columns
+        .map((_, index) => index)
+        .filter(
+            (index) => linkedColumn < 0 || Math.abs(index - linkedColumn) === 1
+        );
+    const shortest = nearbyColumns.reduce(
+        (best, index) =>
+            columnHeight(columns[index], sizes) <
+            columnHeight(columns[best], sizes)
+                ? index
+                : best,
+        nearbyColumns[0] ?? 0
+    );
+
+    return columns.map((column, index) =>
+        index === shortest ? [...column, table] : column
+    );
+};
+
+/**
+ * Adds the tables one by one, each at the place that costs the least. Once
+ * the budget is spent, the tables left go next to a table they are linked to.
+ */
+const growColumns = (
+    order: number[],
+    sizes: Size[],
+    links: LayoutLink[],
+    budget: SearchBudget
+): Columns =>
+    order.reduce<Columns>(
         (columns, table) =>
-            cheapest(columnsWithTableMoved(columns, table), sizes, links)
-                .columns,
+            budget.linksLeft > 0 || columns.length === 0
+                ? cheapestColumns(
+                      columnsWithTableMoved(columns, table),
+                      sizes,
+                      links,
+                      budget
+                  ).columns
+                : withTableNextToLinkedOne(columns, table, sizes, links),
         []
     );
 
@@ -148,35 +209,68 @@ const growColumns = (sizes: Size[], links: LayoutLink[]): Columns =>
 const refineColumns = (
     start: Columns,
     sizes: Size[],
-    links: LayoutLink[]
-): Columns => {
+    links: LayoutLink[],
+    budget: SearchBudget
+): Arrangement => {
     let best = { columns: start, cost: arrangementCost(start, sizes, links) };
-    let candidatesLeft = MAX_LINKS_DRAWN_TO_REFINE / links.length;
     let tablesWithoutGain = 0;
 
     for (
         let table = 0;
-        tablesWithoutGain < sizes.length && candidatesLeft > 0;
+        tablesWithoutGain < sizes.length && budget.linksLeft > 0;
         table = (table + 1) % sizes.length
     ) {
-        const candidates = columnsWithTableMoved(best.columns, table);
-        const candidate = cheapest(candidates, sizes, links);
+        const candidate = cheapestColumns(
+            columnsWithTableMoved(best.columns, table),
+            sizes,
+            links,
+            budget
+        );
         const isGain = candidate.cost < best.cost;
 
         best = isGain ? candidate : best;
         tablesWithoutGain = isGain ? 0 : tablesWithoutGain + 1;
-        candidatesLeft -= candidates.length;
     }
 
-    return best.columns;
+    return best;
+};
+
+/**
+ * The search stops on the first layout that no single move improves, and
+ * which one it reaches depends on the order the tables came in. Several
+ * orders are tried, as long as the budget allows.
+ */
+const insertionOrders = (
+    tableCount: number,
+    links: LayoutLink[]
+): number[][] => {
+    const fileOrder = Array.from({ length: tableCount }, (_, table) => table);
+    return [
+        tablesFromHub(tableCount, links),
+        fileOrder,
+        [...fileOrder].reverse(),
+    ];
 };
 
 /**
  * Lays out tables that are all linked together, directly or not. The origin
  * of the returned boxes is arbitrary.
  */
-export const arrangeInColumns = (sizes: Size[], links: LayoutLink[]): Box[] =>
-    boxesOfColumns(
-        refineColumns(growColumns(sizes, links), sizes, links),
-        sizes
+export const arrangeInColumns = (sizes: Size[], links: LayoutLink[]): Box[] => {
+    const budget: SearchBudget = { linksLeft: MAX_LINKS_DRAWN };
+    const arrangements = insertionOrders(sizes.length, links).flatMap(
+        (order, attempt) =>
+            attempt === 0 || budget.linksLeft > 0
+                ? [
+                      refineColumns(
+                          growColumns(order, sizes, links, budget),
+                          sizes,
+                          links,
+                          budget
+                      ),
+                  ]
+                : []
     );
+
+    return boxesOfColumns(cheapest(arrangements).columns, sizes);
+};

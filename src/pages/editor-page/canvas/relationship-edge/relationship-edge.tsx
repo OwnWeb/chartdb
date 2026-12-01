@@ -6,7 +6,12 @@ import type { DBRelationship, Cardinality } from '@/lib/domain/db-relationship';
 import { RIGHT_HANDLE_ID_PREFIX } from '../table-node/table-node-field';
 import { useChartDB } from '@/hooks/use-chartdb';
 import { cn } from '@/lib/utils';
-import { getCardinalityMarkerId } from '../canvas-utils';
+import {
+    getCardinalityMarkerId,
+    relationshipEdgeOffset,
+} from '../canvas-utils';
+import { laneOnCanvas } from '@/lib/table-layout/relationship-lanes';
+import { LEFT, RIGHT } from '@/lib/table-layout/relationship-route';
 import { useDiff } from '@/context/diff-context/use-diff';
 import { useLocalConfig } from '@/hooks/use-local-config';
 import { useCanvas } from '@/hooks/use-canvas';
@@ -45,7 +50,9 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                 editRelationshipPopover,
                 openRelationshipPopover,
                 closeRelationshipPopover,
+                relationshipLanes,
             } = useCanvas();
+            const laneOffset = relationshipLanes.get(id);
 
             const relationship = data?.relationship;
 
@@ -275,6 +282,51 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                 }
             }, [sourceLeftX, sourceRightX, targetLeftX, targetRightX]);
 
+            // The lane keeps this edge off the other edges of its corridor
+            const sourceTableX = sourceNode?.internals.positionAbsolute.x ?? 0;
+            const targetTableX = targetNode?.internals.positionAbsolute.x ?? 0;
+            const lane = useMemo(
+                () =>
+                    laneOffset === undefined
+                        ? undefined
+                        : laneOnCanvas({
+                              sourceSideX:
+                                  sourceSide === 'left'
+                                      ? sourceTableX
+                                      : sourceTableX + sourceWidth,
+                              targetSideX:
+                                  targetSide === 'left'
+                                      ? targetTableX
+                                      : targetTableX + targetWidth,
+                              sourceHandleX:
+                                  sourceSide === 'left'
+                                      ? sourceLeftX
+                                      : sourceRightX,
+                              targetHandleX:
+                                  targetSide === 'left'
+                                      ? targetLeftX
+                                      : targetRightX,
+                              sourceSide: sourceSide === 'left' ? LEFT : RIGHT,
+                              targetSide: targetSide === 'left' ? LEFT : RIGHT,
+                              stub: relationshipEdgeOffset(0, showCardinality),
+                              laneOffset,
+                          }),
+                [
+                    laneOffset,
+                    sourceTableX,
+                    targetTableX,
+                    sourceWidth,
+                    targetWidth,
+                    sourceLeftX,
+                    sourceRightX,
+                    targetLeftX,
+                    targetRightX,
+                    sourceSide,
+                    targetSide,
+                    showCardinality,
+                ]
+            );
+
             const edgePath = useMemo(() => {
                 // Round values to prevent tiny changes from triggering recalculation
                 const roundedSourceX = Math.round(
@@ -296,7 +348,12 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                         sourceSide === 'left' ? Position.Left : Position.Right,
                     targetPosition:
                         targetSide === 'left' ? Position.Left : Position.Right,
-                    offset: (edgeNumber + 1 + (showCardinality ? 1.5 : 0)) * 14,
+                    offset:
+                        lane?.offset ??
+                        relationshipEdgeOffset(edgeNumber, showCardinality),
+                    ...(lane && sourceSide !== targetSide
+                        ? { centerX: Math.round(lane.turnX) }
+                        : {}),
                 });
                 return path;
             }, [
@@ -310,6 +367,7 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                 targetSide,
                 edgeNumber,
                 showCardinality,
+                lane,
             ]);
 
             const sourceMarker = useMemo(
@@ -358,10 +416,11 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                 const targetXPos =
                     targetSide === 'left' ? targetLeftX : targetRightX;
                 return {
-                    x: (sourceXPos + targetXPos) / 2,
+                    x: lane?.turnX ?? (sourceXPos + targetXPos) / 2,
                     y: (sourceY + targetY) / 2,
                 };
             }, [
+                lane,
                 sourceSide,
                 targetSide,
                 sourceLeftX,
