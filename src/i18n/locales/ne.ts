@@ -566,6 +566,19 @@ export const ne: LanguageTranslation = {
             change_language: 'भाषा परिवर्तन गर्नुहोस्',
         },
 
+        schema_file: {
+            error: {
+                title: 'Schema file not saved',
+            },
+            conflict: {
+                title: 'Schema file changed on disk',
+                description:
+                    'The file was modified outside the editor while you had unsaved changes. Reload it, or keep your version and overwrite the changes made on disk.',
+                reload: 'Reload',
+                keep_mine: 'Keep my version',
+            },
+        },
+
         on: 'सक्रिय',
         off: 'निष्क्रिय',
     },

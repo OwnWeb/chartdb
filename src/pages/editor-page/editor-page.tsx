@@ -23,6 +23,8 @@ import { AlertProvider } from '@/context/alert-context/alert-provider';
 import { CanvasProvider } from '@/context/canvas-context/canvas-provider';
 import { HIDE_CHARTDB_CLOUD } from '@/lib/env';
 import { useDiagramLoader } from './use-diagram-loader';
+import { useSchemaFileSync } from './use-schema-file-sync';
+import { isSchemaFileSyncEnabled } from '@/lib/schema-file/schema-file-client';
 import { DiffProvider } from '@/context/diff-context/diff-provider';
 import { TopNavbarMock } from './top-navbar/top-navbar-mock';
 import { DiagramFilterProvider } from '@/context/diagram-filter-context/diagram-filter-provider';
@@ -38,13 +40,18 @@ export const EditorMobileLayoutLazy = React.lazy(
     () => import('./editor-mobile-layout')
 );
 
+/** Fixed at build time, so the same hook runs on every render. */
+const useInitialDiagram = isSchemaFileSyncEnabled
+    ? useSchemaFileSync
+    : useDiagramLoader;
+
 const EditorPageComponent: React.FC = () => {
     const { diagramName, currentDiagram } = useChartDB();
     const { openStarUsDialog } = useDialog();
     const { isMd: isDesktop } = useBreakpoint('md');
     const { starUsDialogLastOpen, setStarUsDialogLastOpen, githubRepoOpened } =
         useLocalConfig();
-    const { initialDiagram } = useDiagramLoader();
+    const { initialDiagram } = useInitialDiagram();
 
     useEffect(() => {
         if (HIDE_CHARTDB_CLOUD) {

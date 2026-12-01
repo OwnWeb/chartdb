@@ -138,6 +138,20 @@ VITE_OPENAI_API_ENDPOINT=http://localhost:8000/v1
 VITE_LLM_MODEL_NAME=Qwen/Qwen2.5-32B-Instruct-AWQ
 ```
 
+## Schema file mode (OwnWeb fork)
+
+This fork can edit one DBML file on disk instead of the diagrams stored in the browser:
+
+```bash
+npm install
+CHARTDB_SCHEMA_FILE=/path/to/schema.dbml npm run dev
+```
+
+- The file opens as the diagram, served on `127.0.0.1` only.
+- Every edit made in the editor is written back to the file, and a change made on disk (by hand, by an AI agent) shows up in the editor.
+- When the file changes on disk while the editor has unsaved edits, the editor asks whether to reload the file or keep its own version.
+- Nothing is lost in the file: writing parses it again and applies only what changed in the diagram. Table positions and sizes go to DBML `Metadata` blocks, areas to `TableGroup`s and notes to sticky notes. DBML `//` comments are the exception: the DBML format drops them, so turn them into `Note`s.
+
 ## Try it on our website
 
 1. Go to [ChartDB.io](https://chartdb.io?ref=github_readme_2)

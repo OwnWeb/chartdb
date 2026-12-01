@@ -561,6 +561,19 @@ export const fr: LanguageTranslation = {
             change_language: 'Langue',
         },
 
+        schema_file: {
+            error: {
+                title: 'Fichier de schéma non enregistré',
+            },
+            conflict: {
+                title: 'Fichier de schéma modifié sur le disque',
+                description:
+                    "Le fichier a été modifié hors de l'éditeur alors que vous aviez des modifications non enregistrées. Rechargez-le, ou gardez votre version en écrasant les modifications faites sur le disque.",
+                reload: 'Recharger',
+                keep_mine: 'Garder ma version',
+            },
+        },
+
         on: 'Activé',
         off: 'Désactivé',
     },

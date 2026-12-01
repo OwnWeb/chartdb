@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { useAlert } from '@/context/alert-context/alert-context';
+import { useToast } from '@/components/toast/use-toast';
+import { useChartDB } from '@/hooks/use-chartdb';
+import type { Diagram } from '@/lib/domain/diagram';
+import {
+    fetchSchemaFile,
+    onSchemaFileChanged,
+    SchemaFileConflictError,
+    saveSchemaFile,
+} from '@/lib/schema-file/schema-file-client';
+import { SCHEMA_FILE_DIAGRAM_ID } from '@/lib/schema-file/schema-file-model';
+import type { SchemaFileResponse } from '@/lib/schema-file/schema-file-protocol';
+import { diagramFromSchemaFile } from '@/lib/schema-file/schema-file-reader';
+import {
+    schemaFileFromDiagram,
+    type SchemaFileSnapshot,
+} from '@/lib/schema-file/schema-file-writer';
+
+const SAVE_DELAY_MS = 800;
+
+interface DiskSnapshot extends SchemaFileSnapshot {
+    hash: string;
+}
+
+/**
+ * Replaces the diagram loader when ChartDB is started on a schema file: the
+ * file is the diagram, every edit is written back to it, and a change made on
+ * disk (by hand, by an AI agent) shows up in the editor.
+ *
+ * Saves and disk notifications go through one queue, so that the
+ * notification of our own write is handled once the snapshot knows its hash.
+ */
+export const useSchemaFileSync = () => {
+    const [initialDiagram, setInitialDiagram] = useState<Diagram>();
+    const { currentDiagram, updateDiagramData } = useChartDB();
+    const { showAlert } = useAlert();
+    const { toast } = useToast();
+    const { t } = useTranslation();
+    const navigate = useNavigate();
+
+    const snapshotRef = useRef<DiskSnapshot>();
+    const currentDiagramRef = useRef(currentDiagram);
+    const queueRef = useRef<Promise<void>>(Promise.resolve());
+    currentDiagramRef.current = currentDiagram;
+
+    const enqueue = useCallback(
+        (task: () => Promise<void>) => {
+            queueRef.current = queueRef.current.then(task).catch((error) => {
+                console.error(error);
+                toast({
+                    title: t('schema_file.error.title'),
+                    description: String(error),
+                    variant: 'destructive',
+                });
+            });
+        },
+        [t, toast]
+    );
+
+    const loadDiskFile = useCallback(
+        async (file: SchemaFileResponse) => {
+            const diagram = await diagramFromSchemaFile(file);
+            snapshotRef.current = {
+                content: file.content,
+                hash: file.hash,
+                diagram,
+            };
+            await updateDiagramData(diagram, { forceUpdateStorage: true });
+            setInitialDiagram(diagram);
+        },
+        [updateDiagramData]
+    );
+
+    const reloadFromDisk = useCallback(
+        () => enqueue(async () => loadDiskFile(await fetchSchemaFile())),
+        [enqueue, loadDiskFile]
+    );
+
+    const hasUnsavedEdits = useCallback(() => {
+        const snapshot = snapshotRef.current;
+        return (
+            !!snapshot &&
+            schemaFileFromDiagram({
+                base: snapshot,
+                diagram: currentDiagramRef.current,
+            }) !== snapshot.content
+        );
+    }, []);
+
+    const writeDiagram = useCallback(
+        async (diagram: Diagram, baseHash: string) => {
+            const snapshot = snapshotRef.current as DiskSnapshot;
+            const content = schemaFileFromDiagram({ base: snapshot, diagram });
+            if (content === snapshot.content) {
+                snapshotRef.current = { ...snapshot, diagram };
+                return;
+            }
+
+            const hash = await saveSchemaFile(content, baseHash);
+            snapshotRef.current = { content, hash, diagram };
+        },
+        []
+    );
+
+    const askAboutConflict = useCallback(() => {
+        showAlert({
+            title: t('schema_file.conflict.title'),
+            description: t('schema_file.conflict.description'),
+            actionLabel: t('schema_file.conflict.reload'),
+            closeLabel: t('schema_file.conflict.keep_mine'),
+            onAction: reloadFromDisk,
+            onClose: () =>
+                enqueue(async () => {
+                    const diskFile = await fetchSchemaFile();
+                    await writeDiagram(
+                        currentDiagramRef.current,
+                        diskFile.hash
+                    );
+                }),
+        });
+    }, [enqueue, reloadFromDisk, showAlert, t, writeDiagram]);
+
+    const save = useCallback(
+        (diagram: Diagram) =>
+            enqueue(async () => {
+                const snapshot = snapshotRef.current;
+                if (!snapshot) {
+                    return;
+                }
+
+                try {
+                    await writeDiagram(diagram, snapshot.hash);
+                } catch (error) {
+                    if (!(error instanceof SchemaFileConflictError)) {
+                        throw error;
+                    }
+                    askAboutConflict();
+                }
+            }),
+        [askAboutConflict, enqueue, writeDiagram]
+    );
+
+    useEffect(() => {
+        enqueue(async () => {
+            await loadDiskFile(await fetchSchemaFile());
+            navigate(`/diagrams/${SCHEMA_FILE_DIAGRAM_ID}`, { replace: true });
+        });
+        // Loaded once, when the editor opens.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(
+        () =>
+            onSchemaFileChanged((hash) =>
+                enqueue(async () => {
+                    if (hash === snapshotRef.current?.hash) {
+                        return;
+                    }
+                    if (hasUnsavedEdits()) {
+                        askAboutConflict();
+                        return;
+                    }
+                    await loadDiskFile(await fetchSchemaFile());
+                })
+            ),
+        [askAboutConflict, enqueue, hasUnsavedEdits, loadDiskFile]
+    );
+
+    useEffect(() => {
+        if (
+            !snapshotRef.current ||
+            currentDiagram.id !== SCHEMA_FILE_DIAGRAM_ID ||
+            currentDiagram === snapshotRef.current.diagram
+        ) {
+            return;
+        }
+
+        const timer = setTimeout(() => save(currentDiagram), SAVE_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [currentDiagram, save]);
+
+    return { initialDiagram };
+};
