@@ -11,6 +11,7 @@ import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
 import type { Diagram } from '@/lib/domain/diagram';
 import type { Note } from '@/lib/domain/note';
 import { generateId } from '@/lib/utils';
+import { arrangeUnpositionedTables } from './schema-file-layout';
 import {
     databaseTypeFromModel,
     LAYOUT_KEYS,
@@ -39,7 +40,11 @@ export const diagramFromSchemaFile = async ({
         databaseType: databaseTypeFromModel(model),
     });
 
-    const tables = applyTableLayout(imported.tables ?? [], model);
+    const tables = arrangeUnpositionedTables({
+        tables: applyTableLayout(imported.tables ?? [], model),
+        relationships: imported.relationships ?? [],
+        isPositioned: (table) => hasPositionInFile(table, model),
+    });
     const areas = areasFromTableGroups(model, tables);
 
     return {
@@ -59,6 +64,16 @@ export const diagramFromSchemaFile = async ({
 
 const findModelTable = (model: NormalizedModel, tableName: string) =>
     Object.values(model.tables).find((table) => table.name === tableName);
+
+const hasPositionInFile = (table: DBTable, model: NormalizedModel): boolean => {
+    const metadata = findModelTable(model, table.name)?.metadata as
+        | Metadata
+        | undefined;
+    return (
+        readLayoutNumber(metadata, LAYOUT_KEYS.x) !== undefined &&
+        readLayoutNumber(metadata, LAYOUT_KEYS.y) !== undefined
+    );
+};
 
 const applyTableLayout = (
     tables: DBTable[],
