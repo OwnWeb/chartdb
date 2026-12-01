@@ -109,11 +109,24 @@ const handleRequest = async (
     }
 
     if (request.method === 'PUT' && request.headers.origin) {
-        await saveSchemaFile(filePath, request, response);
+        const body = await readBody(request);
+        await serializeWrite(() => saveSchemaFile(filePath, body, response));
         return;
     }
 
     respond(response, HTTP_METHOD_NOT_ALLOWED, { error: 'Method not allowed' });
+};
+
+let pendingWrite: Promise<void> = Promise.resolve();
+
+/**
+ * Writes run one after the other: two editor tabs saving at the same time
+ * would otherwise both pass the hash check before either writes.
+ */
+const serializeWrite = (write: () => Promise<void>): Promise<void> => {
+    const next = pendingWrite.then(write);
+    pendingWrite = next.catch(() => undefined);
+    return next;
 };
 
 /**
@@ -122,10 +135,10 @@ const handleRequest = async (
  */
 const saveSchemaFile = async (
     filePath: string,
-    request: IncomingMessage,
+    body: string,
     response: ServerResponse
 ): Promise<void> => {
-    const { content, baseHash } = JSON.parse(await readBody(request)) as {
+    const { content, baseHash } = JSON.parse(body) as {
         content: string;
         baseHash: string;
     };
