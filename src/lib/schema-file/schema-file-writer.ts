@@ -29,6 +29,28 @@ export interface SchemaFileSnapshot {
  * only the differences between the snapshot diagram and the current one are
  * applied, so that everything ChartDB does not model is kept.
  */
+export class StaleDiagramError extends Error {
+    constructor() {
+        super('The diagram does not come from the schema file snapshot');
+    }
+}
+
+/**
+ * The diff matches tables by ChartDB id. A diagram from another read of the
+ * file (a save queued before a reload, another tab) shares none of them, and
+ * would be written as if every table had been deleted and recreated: whatever
+ * ChartDB does not model would be lost.
+ */
+const assertComesFromSnapshot = (base: Diagram, diagram: Diagram): void => {
+    const baseTableIds = new Set((base.tables ?? []).map((table) => table.id));
+    const tables = diagram.tables ?? [];
+    const sharesATable = tables.some((table) => baseTableIds.has(table.id));
+
+    if (baseTableIds.size > 0 && tables.length > 0 && !sharesATable) {
+        throw new StaleDiagramError();
+    }
+};
+
 export const schemaFileFromDiagram = ({
     base,
     diagram,
@@ -36,6 +58,7 @@ export const schemaFileFromDiagram = ({
     base: SchemaFileSnapshot;
     diagram: Diagram;
 }): string => {
+    assertComesFromSnapshot(base.diagram, diagram);
     const editor = new SchemaFileModelEditor(parseSchemaFile(base.content));
 
     syncEnums(

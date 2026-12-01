@@ -16,6 +16,7 @@ import type { SchemaFileResponse } from '@/lib/schema-file/schema-file-protocol'
 import { diagramFromSchemaFile } from '@/lib/schema-file/schema-file-reader';
 import {
     schemaFileFromDiagram,
+    StaleDiagramError,
     type SchemaFileSnapshot,
 } from '@/lib/schema-file/schema-file-writer';
 
@@ -79,21 +80,62 @@ export const useSchemaFileSync = () => {
         [enqueue, loadDiskFile]
     );
 
+    /** A stale diagram has no edits of its own: the disk version wins. */
     const hasUnsavedEdits = useCallback(() => {
         const snapshot = snapshotRef.current;
-        return (
-            !!snapshot &&
-            schemaFileFromDiagram({
-                base: snapshot,
-                diagram: currentDiagramRef.current,
-            }) !== snapshot.content
-        );
+        if (!snapshot) {
+            return false;
+        }
+
+        try {
+            return (
+                schemaFileFromDiagram({
+                    base: snapshot,
+                    diagram: currentDiagramRef.current,
+                }) !== snapshot.content
+            );
+        } catch (error) {
+            if (error instanceof StaleDiagramError) {
+                return false;
+            }
+            throw error;
+        }
     }, []);
 
+    /**
+     * A save queued before a reload carries an outdated diagram and is
+     * dropped. Only when the displayed diagram is itself outdated (another tab
+     * replaced it) is the file read again.
+     */
+    const isDisplayedDiagramStale = useCallback((snapshot: DiskSnapshot) => {
+        const displayed = currentDiagramRef.current;
+        if (displayed.id !== SCHEMA_FILE_DIAGRAM_ID) {
+            return false;
+        }
+        try {
+            schemaFileFromDiagram({ base: snapshot, diagram: displayed });
+            return false;
+        } catch (error) {
+            return error instanceof StaleDiagramError;
+        }
+    }, []);
+
+    /** A stale diagram is never written. */
     const writeDiagram = useCallback(
         async (diagram: Diagram, baseHash: string) => {
             const snapshot = snapshotRef.current as DiskSnapshot;
-            const content = schemaFileFromDiagram({ base: snapshot, diagram });
+            let content: string;
+            try {
+                content = schemaFileFromDiagram({ base: snapshot, diagram });
+            } catch (error) {
+                if (!(error instanceof StaleDiagramError)) {
+                    throw error;
+                }
+                if (isDisplayedDiagramStale(snapshot)) {
+                    await loadDiskFile(await fetchSchemaFile());
+                }
+                return;
+            }
             if (content === snapshot.content) {
                 snapshotRef.current = { ...snapshot, diagram };
                 return;
@@ -102,7 +144,7 @@ export const useSchemaFileSync = () => {
             const hash = await saveSchemaFile(content, baseHash);
             snapshotRef.current = { content, hash, diagram };
         },
-        []
+        [isDisplayedDiagramStale, loadDiskFile]
     );
 
     const askAboutConflict = useCallback(() => {

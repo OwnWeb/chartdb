@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { Diagram } from '@/lib/domain/diagram';
 import type { DBTable } from '@/lib/domain/db-table';
 import { diagramFromSchemaFile } from '../schema-file-reader';
-import { schemaFileFromDiagram } from '../schema-file-writer';
+import {
+    schemaFileFromDiagram,
+    StaleDiagramError,
+} from '../schema-file-writer';
 import {
     exportSchemaFile,
     parseSchemaFile,
@@ -394,3 +397,32 @@ describe.skipIf(!LOCAL_SCHEMA || !existsSync(LOCAL_SCHEMA))(
         });
     }
 );
+
+describe('writing a diagram that does not come from the snapshot', () => {
+    it('should refuse it instead of rewriting every table', async () => {
+        // Setup
+        const snapshotDiagram = await readSchema(SCHEMA);
+        const otherRead = await readSchema(SCHEMA);
+
+        // Act
+        const writeOtherRead = () => write(SCHEMA, snapshotDiagram, otherRead);
+
+        // Assert
+        expect(writeOtherRead).toThrow(StaleDiagramError);
+    });
+
+    it('should still write a diagram whose tables were all deleted', async () => {
+        // Setup
+        const diagram = await readSchema(SCHEMA);
+
+        // Act
+        const written = write(SCHEMA, diagram, {
+            ...diagram,
+            tables: [],
+            relationships: [],
+        });
+
+        // Assert
+        expect(written).not.toMatch(/^Table "/m);
+    });
+});
