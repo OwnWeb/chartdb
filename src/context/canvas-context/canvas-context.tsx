@@ -3,6 +3,7 @@ import { emptyFn } from '@/lib/utils';
 import type { Graph } from '@/lib/graph';
 import { createGraph } from '@/lib/graph';
 import { EventEmitter } from 'ahooks/lib/useEventEmitter';
+import type { RelationshipDrawing } from '@/lib/table-layout/table-links';
 
 export type CanvasEventType = 'pan_click';
 
@@ -78,10 +79,10 @@ export interface CanvasContext {
     hideCreateRelationshipNode: () => void;
     events: EventEmitter<CanvasEvent>;
     /**
-     * How far each relationship moves sideways to get a lane of its own, by
-     * relationship id. A relationship alone in its corridor has no entry.
+     * The lane and the bridges of the relationships that are not drawn on
+     * their own, by relationship id.
      */
-    relationshipLanes: Map<string, number>;
+    relationshipDrawings: Map<string, RelationshipDrawing>;
 }
 
 export const canvasContext = createContext<CanvasContext>({
@@ -105,5 +106,5 @@ export const canvasContext = createContext<CanvasContext>({
     showCreateRelationshipNode: emptyFn,
     hideCreateRelationshipNode: emptyFn,
     events: new EventEmitter(),
-    relationshipLanes: new Map(),
+    relationshipDrawings: new Map(),
 });

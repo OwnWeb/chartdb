@@ -10,7 +10,7 @@ import type { CanvasContext, CanvasEvent } from './canvas-context';
 import { canvasContext } from './canvas-context';
 import { useChartDB } from '@/hooks/use-chartdb';
 import { arrangeTables } from '@/lib/table-layout/table-layout';
-import { relationshipLaneOffsets } from '@/lib/table-layout/table-links';
+import { relationshipDrawings as drawRelationships } from '@/lib/table-layout/table-links';
 import { useReactFlow } from '@xyflow/react';
 import {
     findOverlappingTables,
@@ -106,9 +106,9 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
         [tables, filter, databaseType, showDBViews]
     );
 
-    const relationshipLanes = useMemo(
+    const relationshipDrawings = useMemo(
         () =>
-            relationshipLaneOffsets({
+            drawRelationships({
                 tables: visibleTables,
                 relationships,
                 stub: relationshipEdgeOffset(0, showCardinality),
@@ -256,7 +256,7 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
                 showCreateRelationshipNode,
                 hideCreateRelationshipNode,
                 events,
-                relationshipLanes,
+                relationshipDrawings,
             }}
         >
             {children}

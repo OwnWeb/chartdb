@@ -10,6 +10,10 @@ import {
     getCardinalityMarkerId,
     relationshipEdgeOffset,
 } from '../canvas-utils';
+import {
+    BRIDGED_CORNER_RADIUS,
+    pathWithBridges,
+} from '@/lib/table-layout/relationship-bridges';
 import { laneOnCanvas } from '@/lib/table-layout/relationship-lanes';
 import { LEFT, RIGHT } from '@/lib/table-layout/relationship-route';
 import { useDiff } from '@/context/diff-context/use-diff';
@@ -50,9 +54,10 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                 editRelationshipPopover,
                 openRelationshipPopover,
                 closeRelationshipPopover,
-                relationshipLanes,
+                relationshipDrawings,
             } = useCanvas();
-            const laneOffset = relationshipLanes.get(id);
+            const drawing = relationshipDrawings.get(id);
+            const laneOffset = drawing?.laneOffset;
 
             const relationship = data?.relationship;
 
@@ -343,7 +348,9 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                     sourceY: roundedSourceY,
                     targetX: roundedTargetX,
                     targetY: roundedTargetY,
-                    borderRadius: 14,
+                    borderRadius: drawing?.bridges.length
+                        ? BRIDGED_CORNER_RADIUS
+                        : 14,
                     sourcePosition:
                         sourceSide === 'left' ? Position.Left : Position.Right,
                     targetPosition:
@@ -355,8 +362,9 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                         ? { centerX: Math.round(lane.turnX) }
                         : {}),
                 });
-                return path;
+                return pathWithBridges(path, drawing?.bridges ?? []);
             }, [
+                drawing,
                 sourceLeftX,
                 sourceRightX,
                 targetLeftX,

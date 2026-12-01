@@ -186,7 +186,7 @@ export const routeLength = (route: DrawnRoute): number =>
  * Segments are horizontal or vertical: two of them cross when their extents
  * overlap on both axes, which two parallel segments never do.
  */
-const segmentsCross = (first: Segment, second: Segment): boolean =>
+export const segmentsCross = (first: Segment, second: Segment): boolean =>
     rangesOverlap(first[0].x, first[1].x, second[0].x, second[1].x) &&
     rangesOverlap(first[0].y, first[1].y, second[0].y, second[1].y);
 

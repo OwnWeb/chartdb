@@ -6,8 +6,9 @@ import {
     TABLE_MINIMIZED_FIELDS,
     type DBTable,
 } from '@/lib/domain/db-table';
-import { laneOffsets } from './relationship-lanes';
-import type { Box, LayoutLink } from './relationship-route';
+import { bridgesBetween } from './relationship-bridges';
+import { routedLinks } from './relationship-lanes';
+import type { Box, LayoutLink, Point } from './relationship-route';
 
 export const boxOf = (table: DBTable): Box => ({
     x: table.x,
@@ -100,8 +101,23 @@ export const linksBetween = (
     });
 };
 
-/** The lane offset of each relationship drawn between the given tables. */
-export const relationshipLaneOffsets = ({
+/** What the canvas needs to draw a relationship among the others. */
+export interface RelationshipDrawing {
+    /** How far its vertical part moves sideways, see laneOffsets. */
+    laneOffset?: number;
+    /** Where it jumps over another relationship. */
+    bridges: Point[];
+}
+
+/**
+ * The lane and the bridges of each relationship drawn between the given
+ * tables. A relationship drawn as the canvas does on its own has no entry.
+ *
+ * A link that is jumped over gets a lane even when it is alone in its
+ * corridor: left to itself the canvas turns it a few pixels off, its handles
+ * are not exactly on the sides of the tables, and the bridge would miss it.
+ */
+export const relationshipDrawings = ({
     tables,
     relationships,
     stub,
@@ -109,5 +125,33 @@ export const relationshipLaneOffsets = ({
     tables: DBTable[];
     relationships: DBRelationship[];
     stub: number;
-}): Map<string, number> =>
-    laneOffsets(tables.map(boxOf), linksBetween(tables, relationships), stub);
+}): Map<string, RelationshipDrawing> => {
+    const routed = routedLinks(
+        tables.map(boxOf),
+        linksBetween(tables, relationships),
+        stub
+    );
+    const bridges = bridgesBetween(routed.map(({ drawn }) => drawn));
+    const jumpedOver = new Set(bridges.map(({ under }) => under.link));
+
+    return new Map(
+        routed.flatMap(({ link, route, laneX }) => {
+            const turnX =
+                laneX ?? (jumpedOver.has(link) ? route.turnX : undefined);
+            const drawing: RelationshipDrawing = {
+                laneOffset:
+                    turnX === undefined || route.turnX === undefined
+                        ? undefined
+                        : turnX - route.turnX,
+                bridges: bridges
+                    .filter(({ over }) => over.link === link)
+                    .map(({ point }) => point),
+            };
+            const isDrawnAsBefore =
+                drawing.laneOffset === undefined &&
+                drawing.bridges.length === 0;
+
+            return isDrawnAsBefore ? [] : [[link.id, drawing] as const];
+        })
+    );
+};

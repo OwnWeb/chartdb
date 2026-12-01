@@ -229,6 +229,34 @@ const laneOfEachLink = (corridors: Corridor[]): Map<LayoutLink, number> =>
         )
     );
 
+/** A link, the way the canvas routes it and the line that comes out of it. */
+export interface RoutedLink {
+    link: LayoutLink;
+    route: Route;
+    /** Where its vertical part moves to, when it shares its corridor. */
+    laneX?: number;
+    drawn: DrawnRoute;
+}
+
+export const routedLinks = (
+    boxes: Box[],
+    links: LayoutLink[],
+    stub: number = DEFAULT_ROUTE_STUB
+): RoutedLink[] => {
+    const routes = links.map((link) => routeOf(link, boxes, stub));
+    const laneOf = laneOfEachLink(corridorsOfRoutes(links, routes));
+
+    return links.map((link, index) => {
+        const laneX = laneOf.get(link);
+        return {
+            link,
+            route: routes[index],
+            laneX,
+            drawn: drawRoute(link, pathOf(routes[index], laneX, stub)),
+        };
+    });
+};
+
 /**
  * How far the vertical part of each link moves sideways so that the links of
  * one corridor are not drawn on top of each other. A link alone in its
@@ -238,33 +266,18 @@ export const laneOffsets = (
     boxes: Box[],
     links: LayoutLink[],
     stub: number = DEFAULT_ROUTE_STUB
-): Map<string, number> => {
-    const routes = links.map((link) => routeOf(link, boxes, stub));
-    const laneOf = laneOfEachLink(corridorsOfRoutes(links, routes));
-
-    return new Map(
-        links.flatMap((link, index) => {
-            const laneX = laneOf.get(link);
-            const turnX = routes[index].turnX;
-            return laneX === undefined || turnX === undefined
+): Map<string, number> =>
+    new Map(
+        routedLinks(boxes, links, stub).flatMap(({ link, route, laneX }) =>
+            laneX === undefined || route.turnX === undefined
                 ? []
-                : [[link.id, laneX - turnX] as const];
-        })
+                : [[link.id, laneX - route.turnX] as const]
+        )
     );
-};
 
 /** The lines as the canvas draws them, each one on its lane. */
-export const drawnRoutes = (
-    boxes: Box[],
-    links: LayoutLink[]
-): DrawnRoute[] => {
-    const routes = links.map((link) => routeOf(link, boxes));
-    const laneOf = laneOfEachLink(corridorsOfRoutes(links, routes));
-
-    return links.map((link, index) =>
-        drawRoute(link, pathOf(routes[index], laneOf.get(link)))
-    );
-};
+export const drawnRoutes = (boxes: Box[], links: LayoutLink[]): DrawnRoute[] =>
+    routedLinks(boxes, links).map(({ drawn }) => drawn);
 
 /**
  * What getSmoothStepPath needs to draw a link on its lane: the place of the
