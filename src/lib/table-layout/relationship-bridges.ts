@@ -14,10 +14,11 @@ export const BRIDGE_RADIUS = 6;
  */
 export const BRIDGED_CORNER_RADIUS = LANE_STEP - BRIDGE_RADIUS;
 /**
- * How far a bridge can be from the line it is drawn on: the handles of an
- * edge are a pixel or two off the rows the bridges are computed from.
+ * How far a bridge can be from the line it is drawn on. The canvas draws a
+ * row a few pixels lower than the table height says, 5 when measured: well
+ * under half a row, so a bridge cannot land on the line of another field.
  */
-const BRIDGE_TOLERANCE = 4;
+const BRIDGE_TOLERANCE = 8;
 
 const isHorizontal = ([start, end]: Segment): boolean => start.y === end.y;
 

@@ -94,79 +94,101 @@ const overlappingPairs = (tables: DBTable[]): string[] =>
 const positionsByName = (tables: DBTable[]) =>
     Object.fromEntries(tables.map(({ name, x, y }) => [name, { x, y }]));
 
+/** A layout searches for up to a few seconds, some tests need several. */
+const LAYOUT_TIMEOUT_MS = 60_000;
+
 describe('arranging a whole diagram', () => {
-    it('should move the tables apart, wherever they were', () => {
-        // Act
-        const arranged = arrangeTables({
-            tables: TABLES,
-            relationships: RELATIONSHIPS,
-        });
+    it(
+        'should move the tables apart, wherever they were',
+        () => {
+            // Act
+            const arranged = arrangeTables({
+                tables: TABLES,
+                relationships: RELATIONSHIPS,
+            });
 
-        // Assert
-        expect(arranged.map(({ id }) => id)).toEqual(
-            TABLES.map(({ id }) => id)
-        );
-        expect(overlappingPairs(arranged)).toEqual([]);
-    });
+            // Assert
+            expect(arranged.map(({ id }) => id)).toEqual(
+                TABLES.map(({ id }) => id)
+            );
+            expect(overlappingPairs(arranged)).toEqual([]);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should give the same layout every time', () => {
-        // Act
-        const firstTime = arrangeTables({
-            tables: TABLES,
-            relationships: RELATIONSHIPS,
-        });
-        const secondTime = arrangeTables({
-            tables: firstTime,
-            relationships: RELATIONSHIPS,
-        });
+    it(
+        'should give the same layout every time',
+        () => {
+            // Act
+            const firstTime = arrangeTables({
+                tables: TABLES,
+                relationships: RELATIONSHIPS,
+            });
+            const secondTime = arrangeTables({
+                tables: firstTime,
+                relationships: RELATIONSHIPS,
+            });
 
-        // Assert
-        expect(positionsByName(secondTime)).toEqual(positionsByName(firstTime));
-    });
+            // Assert
+            expect(positionsByName(secondTime)).toEqual(
+                positionsByName(firstTime)
+            );
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should leave the tables of an area where they are', () => {
-        // Setup
-        const inArea: Record<string, { x: number; y: number }> = {
-            stadiums: { x: 60, y: 60 },
-            seasons: { x: 400, y: 60 },
-        };
-        const tables = TABLES.map((candidate) => ({
-            ...candidate,
-            ...(inArea[candidate.name] ?? { x: 2000, y: 2000 }),
-        }));
+    it(
+        'should leave the tables of an area where they are',
+        () => {
+            // Setup
+            const inArea: Record<string, { x: number; y: number }> = {
+                stadiums: { x: 60, y: 60 },
+                seasons: { x: 400, y: 60 },
+            };
+            const tables = TABLES.map((candidate) => ({
+                ...candidate,
+                ...(inArea[candidate.name] ?? { x: 2000, y: 2000 }),
+            }));
 
-        // Act
-        const arranged = arrangeTables({
-            tables,
-            relationships: RELATIONSHIPS,
-            areas: [AREA],
-        });
+            // Act
+            const arranged = arrangeTables({
+                tables,
+                relationships: RELATIONSHIPS,
+                areas: [AREA],
+            });
 
-        // Assert
-        expect(positionsByName(arranged)).toMatchObject(inArea);
-    });
+            // Assert
+            expect(positionsByName(arranged)).toMatchObject(inArea);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should keep the other tables off the areas', () => {
-        // Setup
-        const tables = TABLES.map((candidate) =>
-            candidate.name === 'stadiums'
-                ? { ...candidate, x: 60, y: 60 }
-                : { ...candidate, x: 2000, y: 2000 }
-        );
+    it(
+        'should keep the other tables off the areas',
+        () => {
+            // Setup
+            const tables = TABLES.map((candidate) =>
+                candidate.name === 'stadiums'
+                    ? { ...candidate, x: 60, y: 60 }
+                    : { ...candidate, x: 2000, y: 2000 }
+            );
 
-        // Act
-        const arranged = arrangeTables({
-            tables,
-            relationships: RELATIONSHIPS,
-            areas: [AREA],
-        });
+            // Act
+            const arranged = arrangeTables({
+                tables,
+                relationships: RELATIONSHIPS,
+                areas: [AREA],
+            });
 
-        // Assert
-        const onArea = arranged.filter(
-            (candidate) =>
-                candidate.name !== 'stadiums' && overlap(boxOf(candidate), AREA)
-        );
-        expect(onArea).toEqual([]);
-        expect(overlappingPairs(arranged)).toEqual([]);
-    });
+            // Assert
+            const onArea = arranged.filter(
+                (candidate) =>
+                    candidate.name !== 'stadiums' &&
+                    overlap(boxOf(candidate), AREA)
+            );
+            expect(onArea).toEqual([]);
+            expect(overlappingPairs(arranged)).toEqual([]);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 });

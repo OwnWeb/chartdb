@@ -8,12 +8,15 @@ import {
     type LayoutLink,
 } from './relationship-route';
 
-/** How many pixels of line one avoided crossing is worth. */
-const CROSSING_COST = 600;
+/**
+ * How many pixels of line one avoided crossing is worth: more than what a
+ * wider diagram or one more column adds to the lines.
+ */
+const CROSSING_COST = 5000;
 /** Same, for two links drawn on top of each other. */
-const OVERLAP_COST = 600;
-/** Same, for one line kept out from behind a table. */
-const HIDDEN_LINK_COST = 3000;
+const OVERLAP_COST = 5000;
+/** Same, for one line kept out from behind a table: worse than a crossing. */
+const HIDDEN_LINK_COST = 20000;
 
 export interface LayoutQuality {
     linkLength: number;

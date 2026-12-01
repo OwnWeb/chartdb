@@ -4,40 +4,70 @@ import type { Box, LayoutLink, Size } from './relationship-route';
 /** Room between two columns, where the relationship lines turn. */
 export const COLUMN_GAP = 160;
 export const ROW_GAP = 60;
+/** How far a column can slide up or down in one move. */
+const COLUMN_SLIDES = [-256, -128, -64, 64, 128, 256];
 /**
  * Bounds the search on a large schema: every candidate layout draws its
- * links again, and arranging a diagram should not take minutes.
+ * links again, and arranging a diagram should not take more than a second
+ * or two.
  */
-const MAX_LINKS_DRAWN = 250_000;
+const MAX_SEARCH_WORK = 400_000;
+/**
+ * Drawing a layout compares its links two by two. This many comparisons
+ * take as long as routing one link.
+ */
+const LINK_PAIRS_PER_WORK_UNIT = 20;
+/** Diagrams are read on landscape screens. */
+const SCREEN_ASPECT_RATIO = 16 / 10;
+/**
+ * How many pixels of line one pixel of height beyond the screen is worth.
+ * Without it, stacking every table in two columns looks cheap: few lines
+ * cross, and the diagram is a strip nobody can read.
+ */
+const TALLNESS_COST = 1;
+/** Tables moved at random to leave a layout no single move improves. */
+const SHAKEN_TABLES = 3;
+/** A small schema stops being shaken long before the budget is spent. */
+const MAX_SHAKES_WITHOUT_GAIN = 12;
 
-/** What is left of MAX_LINKS_DRAWN, shared by the whole search. */
+/** What is left of MAX_SEARCH_WORK, shared by the whole search. */
 interface SearchBudget {
-    linksLeft: number;
+    workLeft: number;
 }
 
-/** Tables by index, stacked in columns laid out from left to right. */
-type Columns = number[][];
+/** Tables by index, stacked from top to bottom. */
+interface Column {
+    tables: number[];
+    /** How far the column sits below the axis the columns are centered on. */
+    slide: number;
+}
+
+/** The columns of a layout, from left to right. */
+type Columns = Column[];
 
 const sum = (values: number[]): number =>
     values.reduce((total, value) => total + value, 0);
 
-const columnHeight = (column: number[], sizes: Size[]): number =>
-    sum(column.map((table) => sizes[table].height)) +
-    ROW_GAP * (column.length - 1);
+const columnHeight = (tables: number[], sizes: Size[]): number =>
+    sum(tables.map((table) => sizes[table].height)) +
+    ROW_GAP * (tables.length - 1);
 
-/** Columns are centered on one axis: a table faces the middle of its neighbours. */
+/**
+ * Columns are centered on one axis, where a table faces the middle of its
+ * neighbours, then slide up or down when it untangles their links.
+ */
 const boxesOfColumns = (columns: Columns, sizes: Size[]): Box[] => {
     const boxes: Box[] = [];
     let x = 0;
 
-    for (const column of columns) {
-        let y = -Math.round(columnHeight(column, sizes) / 2);
-        for (const table of column) {
+    for (const { tables, slide } of columns) {
+        let y = slide - Math.round(columnHeight(tables, sizes) / 2);
+        for (const table of tables) {
             boxes[table] = { x, y, ...sizes[table] };
             y += sizes[table].height + ROW_GAP;
         }
         x +=
-            Math.max(...column.map((table) => sizes[table].width)) + COLUMN_GAP;
+            Math.max(...tables.map((table) => sizes[table].width)) + COLUMN_GAP;
     }
 
     return boxes;
@@ -86,24 +116,54 @@ const insertAt = <T>(items: T[], index: number, item: T): T[] => [
 /** Every place one table can go: any row of a column, or a column of its own. */
 const columnsWithTableMoved = (columns: Columns, table: number): Columns[] => {
     const others = columns
-        .map((column) => column.filter((other) => other !== table))
-        .filter((column) => column.length > 0);
+        .map((column) => ({
+            ...column,
+            tables: column.tables.filter((other) => other !== table),
+        }))
+        .filter((column) => column.tables.length > 0);
     const moved: Columns[] = [];
 
     others.forEach((column, columnIndex) => {
-        for (let row = 0; row <= column.length; row++) {
+        for (let row = 0; row <= column.tables.length; row++) {
+            const tables = insertAt(column.tables, row, table);
             moved.push(
                 others.map((other, index) =>
-                    index === columnIndex ? insertAt(column, row, table) : other
+                    index === columnIndex ? { ...column, tables } : other
                 )
             );
         }
     });
     for (let columnIndex = 0; columnIndex <= others.length; columnIndex++) {
-        moved.push(insertAt(others, columnIndex, [table]));
+        moved.push(
+            insertAt(others, columnIndex, { tables: [table], slide: 0 })
+        );
     }
 
     return moved;
+};
+
+/** The column of a table, slid up or down as a whole. */
+const columnsWithColumnSlid = (columns: Columns, table: number): Columns[] =>
+    COLUMN_SLIDES.map((slide) =>
+        columns.map((column) =>
+            column.tables.includes(table)
+                ? { ...column, slide: column.slide + slide }
+                : column
+        )
+    );
+
+/**
+ * How much taller a layout is than a landscape screen showing its whole
+ * width: what makes the reader zoom out or scroll.
+ */
+const heightBeyondScreen = (boxes: Box[]): number => {
+    const width =
+        Math.max(...boxes.map((box) => box.x + box.width)) -
+        Math.min(...boxes.map((box) => box.x));
+    const height =
+        Math.max(...boxes.map((box) => box.y + box.height)) -
+        Math.min(...boxes.map((box) => box.y));
+    return Math.max(0, height - width / SCREEN_ASPECT_RATIO);
 };
 
 const arrangementCost = (
@@ -117,9 +177,14 @@ const arrangementCost = (
         (link) => boxes[link.source] && boxes[link.target]
     );
     if (budget) {
-        budget.linksLeft -= drawnLinks.length;
+        budget.workLeft -=
+            drawnLinks.length +
+            drawnLinks.length ** 2 / LINK_PAIRS_PER_WORK_UNIT;
     }
-    return layoutCost(boxes, drawnLinks);
+    return (
+        layoutCost(boxes, drawnLinks) +
+        heightBeyondScreen(boxes.filter(Boolean)) * TALLNESS_COST
+    );
 };
 
 interface Arrangement {
@@ -157,7 +222,7 @@ const withTableNextToLinkedOne = (
 ): Columns => {
     const linked = linkedTables(sizes.length, links)[table];
     const linkedColumn = columns.findIndex((column) =>
-        column.some((other) => linked.includes(other))
+        column.tables.some((other) => linked.includes(other))
     );
     const nearbyColumns = columns
         .map((_, index) => index)
@@ -166,15 +231,17 @@ const withTableNextToLinkedOne = (
         );
     const shortest = nearbyColumns.reduce(
         (best, index) =>
-            columnHeight(columns[index], sizes) <
-            columnHeight(columns[best], sizes)
+            columnHeight(columns[index].tables, sizes) <
+            columnHeight(columns[best].tables, sizes)
                 ? index
                 : best,
         nearbyColumns[0] ?? 0
     );
 
     return columns.map((column, index) =>
-        index === shortest ? [...column, table] : column
+        index === shortest
+            ? { ...column, tables: [...column.tables, table] }
+            : column
     );
 };
 
@@ -190,7 +257,7 @@ const growColumns = (
 ): Columns =>
     order.reduce<Columns>(
         (columns, table) =>
-            budget.linksLeft > 0 || columns.length === 0
+            budget.workLeft > 0 || columns.length === 0
                 ? cheapestColumns(
                       columnsWithTableMoved(columns, table),
                       sizes,
@@ -202,9 +269,9 @@ const growColumns = (
     );
 
 /**
- * Moves one table at a time to the place that lowers the cost most, until no
- * table can be moved for the better. Tables are tried in a fixed order: same
- * input, same layout.
+ * Moves one table at a time to the place that lowers the cost most, or
+ * slides its column, until no table can be moved for the better. Tables are
+ * tried in a fixed order: same input, same layout.
  */
 const refineColumns = (
     start: Columns,
@@ -217,11 +284,14 @@ const refineColumns = (
 
     for (
         let table = 0;
-        tablesWithoutGain < sizes.length && budget.linksLeft > 0;
+        tablesWithoutGain < sizes.length && budget.workLeft > 0;
         table = (table + 1) % sizes.length
     ) {
         const candidate = cheapestColumns(
-            columnsWithTableMoved(best.columns, table),
+            [
+                ...columnsWithTableMoved(best.columns, table),
+                ...columnsWithColumnSlid(best.columns, table),
+            ],
             sizes,
             links,
             budget
@@ -252,25 +322,67 @@ const insertionOrders = (
     ];
 };
 
+const RANDOM_SEED = 1;
+const RANDOM_MULTIPLIER = 1103515245;
+const RANDOM_INCREMENT = 12345;
+const RANDOM_MODULUS = 2 ** 31;
+
+/**
+ * Numbers that look random and are the same on every run: the layout of a
+ * file must not change from one reading to the next.
+ */
+const repeatableRandom = (): ((bound: number) => number) => {
+    let state = RANDOM_SEED;
+    return (bound) => {
+        state = (state * RANDOM_MULTIPLIER + RANDOM_INCREMENT) % RANDOM_MODULUS;
+        return Math.floor((state / RANDOM_MODULUS) * bound);
+    };
+};
+
+/** A few tables moved anywhere: a way out of a layout the search is stuck on. */
+const shaken = (
+    columns: Columns,
+    tableCount: number,
+    randomBelow: (bound: number) => number
+): Columns =>
+    Array.from({ length: SHAKEN_TABLES }).reduce<Columns>((shakenColumns) => {
+        const moves = columnsWithTableMoved(
+            shakenColumns,
+            randomBelow(tableCount)
+        );
+        return moves[randomBelow(moves.length)];
+    }, columns);
+
 /**
  * Lays out tables that are all linked together, directly or not. The origin
  * of the returned boxes is arbitrary.
  */
 export const arrangeInColumns = (sizes: Size[], links: LayoutLink[]): Box[] => {
-    const budget: SearchBudget = { linksLeft: MAX_LINKS_DRAWN };
-    const arrangements = insertionOrders(sizes.length, links).flatMap(
+    const budget: SearchBudget = { workLeft: MAX_SEARCH_WORK };
+    const improve = (columns: Columns) =>
+        refineColumns(columns, sizes, links, budget);
+    const starts = insertionOrders(sizes.length, links).flatMap(
         (order, attempt) =>
-            attempt === 0 || budget.linksLeft > 0
-                ? [
-                      refineColumns(
-                          growColumns(order, sizes, links, budget),
-                          sizes,
-                          links,
-                          budget
-                      ),
-                  ]
+            attempt === 0 || budget.workLeft > 0
+                ? [improve(growColumns(order, sizes, links, budget))]
                 : []
     );
+    const randomBelow = repeatableRandom();
+    let best = cheapest(starts);
 
-    return boxesOfColumns(cheapest(arrangements).columns, sizes);
+    for (
+        let shakesWithoutGain = 0;
+        shakesWithoutGain < MAX_SHAKES_WITHOUT_GAIN && budget.workLeft > 0;
+        shakesWithoutGain++
+    ) {
+        const shakenOnce = improve(
+            shaken(best.columns, sizes.length, randomBelow)
+        );
+        if (shakenOnce.cost < best.cost) {
+            best = shakenOnce;
+            shakesWithoutGain = -1;
+        }
+    }
+
+    return boxesOfColumns(best.columns, sizes);
 };

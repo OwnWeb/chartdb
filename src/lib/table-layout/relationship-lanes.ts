@@ -5,6 +5,7 @@ import {
     drawRoute,
     isLoop,
     LEFT,
+    loopOnOtherSide,
     pathOf,
     rangesOverlap,
     RIGHT,
@@ -34,6 +35,8 @@ interface Track {
     /** A lane further left or right would run behind one of its tables. */
     freeFrom: number;
     freeTo: number;
+    /** The line as it is drawn when the link has its corridor for itself. */
+    alone: DrawnRoute;
 }
 
 const trackOf = (link: LayoutLink, route: Route): Track | undefined => {
@@ -56,6 +59,7 @@ const trackOf = (link: LayoutLink, route: Route): Track | undefined => {
             loopSide === RIGHT
                 ? Infinity
                 : (loopSide === LEFT ? leftX : rightX) - LANE_MARGIN,
+        alone: drawRoute(link, pathOf(route)),
     };
 };
 
@@ -130,6 +134,10 @@ const laneXs = (
 const drawOnLane = (track: Track, laneX: number): DrawnRoute =>
     drawRoute(track.link, pathOf(track.route, laneX));
 
+const tangleBetween = (first: DrawnRoute, second: DrawnRoute): number =>
+    countCrossings(first, second) +
+    (areDrawnOnEachOther(first, second) ? 1 : 0);
+
 /**
  * What each pair of links costs when the first one takes a lane on the left
  * of the second one. Only their order matters, not the lanes themselves, so
@@ -142,11 +150,7 @@ const tanglesInOrder = (corridor: Track[], laneXs: number[]): number[][] => {
     );
 
     return onFirstLane.map((left) =>
-        onLastLane.map(
-            (right) =>
-                countCrossings(left, right) +
-                (areDrawnOnEachOther(left, right) ? 1 : 0)
-        )
+        onLastLane.map((right) => tangleBetween(left, right))
     );
 };
 
@@ -209,17 +213,6 @@ const corridorsOfRoutes = (
     });
 };
 
-/** The corridors where several links run, the only ones that need lanes. */
-export const laneCorridors = (
-    boxes: Box[],
-    links: LayoutLink[],
-    stub: number = DEFAULT_ROUTE_STUB
-): Corridor[] =>
-    corridorsOfRoutes(
-        links,
-        links.map((link) => routeOf(link, boxes, stub))
-    );
-
 const laneOfEachLink = (corridors: Corridor[]): Map<LayoutLink, number> =>
     new Map(
         corridors.flatMap((corridor) =>
@@ -229,10 +222,73 @@ const laneOfEachLink = (corridors: Corridor[]): Map<LayoutLink, number> =>
         )
     );
 
+/**
+ * The crossings a link cannot avoid, whatever lanes are given: with a link
+ * of its corridor, the better of the two orders; with any other link, the
+ * crossings of the two lines as they are.
+ */
+const unavoidableTangle = (track: Track, others: Track[]): number =>
+    others.reduce((total, other) => {
+        const pair = [track, other];
+        const room = runAlongEachOther(track, other)
+            ? sharedRoomOf(pair)
+            : undefined;
+        if (!room) {
+            return total + tangleBetween(track.alone, other.alone);
+        }
+
+        const tangles = tanglesInOrder(pair, laneXs(pair, room));
+        return total + Math.min(tangles[0][1], tangles[1][0]);
+    }, 0);
+
+/**
+ * A loop links two tables of one column and can run along either side of
+ * it. The canvas picks the left; the loop goes to the other side when it
+ * would cross fewer links there, never for an equal result.
+ */
+const withLoopsOnTheirBestSide = (
+    links: LayoutLink[],
+    boxes: Box[],
+    defaultRoutes: Route[],
+    stub: number
+): Route[] => {
+    const routes = [...defaultRoutes];
+    const tracks = links.map((link, index) => trackOf(link, routes[index]));
+
+    links.forEach((link, index) => {
+        const track = tracks[index];
+        if (!track || !isLoop(track.route)) {
+            return;
+        }
+
+        const others = tracks.filter(
+            (other): other is Track => other !== undefined && other !== track
+        );
+        const tangle = unavoidableTangle(track, others);
+        const otherSide = trackOf(
+            link,
+            loopOnOtherSide(track.route, link, boxes, stub)
+        );
+        const isBetterOnOtherSide =
+            tangle > 0 &&
+            otherSide !== undefined &&
+            unavoidableTangle(otherSide, others) < tangle;
+
+        if (isBetterOnOtherSide) {
+            routes[index] = otherSide.route;
+            tracks[index] = otherSide;
+        }
+    });
+
+    return routes;
+};
+
 /** A link, the way the canvas routes it and the line that comes out of it. */
 export interface RoutedLink {
     link: LayoutLink;
     route: Route;
+    /** The side of its tables a loop runs along, when not the usual one. */
+    loopSide?: Side;
     /** Where its vertical part moves to, when it shares its corridor. */
     laneX?: number;
     drawn: DrawnRoute;
@@ -243,19 +299,39 @@ export const routedLinks = (
     links: LayoutLink[],
     stub: number = DEFAULT_ROUTE_STUB
 ): RoutedLink[] => {
-    const routes = links.map((link) => routeOf(link, boxes, stub));
+    const defaultRoutes = links.map((link) => routeOf(link, boxes, stub));
+    const routes = withLoopsOnTheirBestSide(links, boxes, defaultRoutes, stub);
     const laneOf = laneOfEachLink(corridorsOfRoutes(links, routes));
 
     return links.map((link, index) => {
+        const route = routes[index];
         const laneX = laneOf.get(link);
         return {
             link,
-            route: routes[index],
+            route,
+            loopSide:
+                route === defaultRoutes[index] ? undefined : route.source.side,
             laneX,
-            drawn: drawRoute(link, pathOf(routes[index], laneX, stub)),
+            drawn: drawRoute(link, pathOf(route, laneX, stub)),
         };
     });
 };
+
+/** The corridors where several links run, the only ones that need lanes. */
+export const laneCorridors = (
+    boxes: Box[],
+    links: LayoutLink[],
+    stub: number = DEFAULT_ROUTE_STUB
+): Corridor[] =>
+    corridorsOfRoutes(
+        links,
+        withLoopsOnTheirBestSide(
+            links,
+            boxes,
+            links.map((link) => routeOf(link, boxes, stub)),
+            stub
+        )
+    );
 
 /**
  * How far the vertical part of each link moves sideways so that the links of

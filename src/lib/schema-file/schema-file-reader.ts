@@ -40,11 +40,16 @@ export const diagramFromSchemaFile = async ({
         databaseType: databaseTypeFromModel(model),
     });
 
-    const tables = arrangeUnpositionedTables({
-        tables: applyTableLayout(imported.tables ?? [], model),
-        relationships: imported.relationships ?? [],
-        isPositioned: (table) => hasPositionInFile(table, model),
-    });
+    const tables = arrangedOnce(
+        content,
+        applyTableLayout(imported.tables ?? [], model),
+        (tablesToArrange) =>
+            arrangeUnpositionedTables({
+                tables: tablesToArrange,
+                relationships: imported.relationships ?? [],
+                isPositioned: (table) => hasPositionInFile(table, model),
+            })
+    );
     const areas = areasFromTableGroups(model, tables);
 
     return {
@@ -60,6 +65,46 @@ export const diagramFromSchemaFile = async ({
         areas: areas.map(({ area }) => area),
         notes: notesFromStickyNotes(model),
     };
+};
+
+/** The positions given to the tables of one file content, by table. */
+interface Arrangement {
+    content: string;
+    positions: Map<string, { x: number; y: number }>;
+}
+
+let lastArrangement: Arrangement | undefined;
+
+const arrangementKey = (table: DBTable) =>
+    `${table.schema ?? ''}.${table.name}`;
+
+/**
+ * Arranging tables is a search of a second or two, and the editor reads the
+ * same content more than once when it starts. The same content always gets
+ * the same layout: the last one is kept and given again.
+ */
+const arrangedOnce = (
+    content: string,
+    tables: DBTable[],
+    arrange: (tables: DBTable[]) => DBTable[]
+): DBTable[] => {
+    if (lastArrangement?.content !== content) {
+        lastArrangement = {
+            content,
+            positions: new Map(
+                arrange(tables).map((table) => [
+                    arrangementKey(table),
+                    { x: table.x, y: table.y },
+                ])
+            ),
+        };
+    }
+
+    const { positions } = lastArrangement;
+    return tables.map((table) => ({
+        ...table,
+        ...positions.get(arrangementKey(table)),
+    }));
 };
 
 const findModelTable = (model: NormalizedModel, tableName: string) =>

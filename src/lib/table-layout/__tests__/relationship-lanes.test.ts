@@ -6,6 +6,7 @@ import {
     laneOffsets,
     laneOnCanvas,
     LANE_STEP,
+    routedLinks,
 } from '../relationship-lanes';
 import { LEFT, RIGHT, type Box, type LayoutLink } from '../relationship-route';
 
@@ -165,6 +166,56 @@ describe('giving each relationship of a corridor its own lane', () => {
         // Assert
         expect(firstOffsets.size).toBe(links.length);
         expect([...secondOffsets]).toEqual([...firstOffsets]);
+    });
+});
+
+describe('choosing the side a loop runs along', () => {
+    /** Two tables of the middle column, linked by a loop. */
+    const COLUMN = [box(1, 0, 400), box(1, 500, 400)];
+    const LOOP = link(0, 100, 1, 300);
+
+    const sideOfLoop = (boxes: Box[], links: LayoutLink[]): number =>
+        routedLinks(boxes, links).find((routed) => routed.link === LOOP)!.route
+            .source.side;
+
+    it('should draw a loop on the left of its tables when nothing is in its way', () => {
+        // Act
+        const [loop] = routedLinks(COLUMN, [LOOP]);
+
+        // Assert
+        expect(loop.route.source.side).toBe(LEFT);
+        expect(loop.loopSide).toBeUndefined();
+    });
+
+    it('should move a loop to the right when links arrive from the left inside it', () => {
+        // Setup
+        const boxes = [...COLUMN, box(0, 300, 400)];
+        const fromTheLeft = [link(2, 50, 0, 300), link(2, 350, 1, 100)];
+
+        // Act
+        const side = sideOfLoop(boxes, [LOOP, ...fromTheLeft]);
+        const quality = layoutQuality(boxes, [LOOP, ...fromTheLeft]);
+
+        // Assert
+        expect(side).toBe(RIGHT);
+        expect(quality.crossings).toBe(0);
+    });
+
+    it('should leave a loop on the left when the right is no better', () => {
+        // Setup
+        const boxes = [...COLUMN, box(0, 300, 400), box(2, 300, 400)];
+        const fromBothSides = [
+            link(2, 50, 0, 300),
+            link(2, 350, 1, 100),
+            link(3, 50, 0, 300),
+            link(3, 350, 1, 100),
+        ];
+
+        // Act
+        const side = sideOfLoop(boxes, [LOOP, ...fromBothSides]);
+
+        // Assert
+        expect(side).toBe(LEFT);
     });
 });
 

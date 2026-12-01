@@ -120,6 +120,22 @@ export const routeOf = (
     return { source, target, turnX: turnXBetween(source, target, stub) };
 };
 
+/** The same loop, drawn along the other side of its two tables. */
+export const loopOnOtherSide = (
+    route: Route,
+    link: LayoutLink,
+    boxes: Box[],
+    stub: number = DEFAULT_ROUTE_STUB
+): Route => {
+    const otherSide = route.source.side === LEFT ? RIGHT : LEFT;
+    const anchorOf = (box: Box, anchorY: number) =>
+        sideAnchors(box, anchorY).find(({ side }) => side === otherSide)!;
+    const source = anchorOf(boxes[link.source], link.sourceAnchorY);
+    const target = anchorOf(boxes[link.target], link.targetAnchorY);
+
+    return { source, target, turnX: turnXBetween(source, target, stub) };
+};
+
 /** The corners of the line, with its vertical part moved to a lane if any. */
 export const pathOf = (
     { source, target, turnX: defaultTurnX }: Route,

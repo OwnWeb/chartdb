@@ -255,7 +255,13 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
             const targetLeftX = targetX - 1;
             const targetRightX = targetX + targetWidth + 10;
 
+            const loopSide = drawing?.loopSide;
             const { sourceSide, targetSide } = useMemo(() => {
+                // A loop goes along the side where it crosses fewer edges
+                if (loopSide) {
+                    return { sourceSide: loopSide, targetSide: loopSide };
+                }
+
                 const distances = {
                     leftToLeft: Math.abs(sourceLeftX - targetLeftX),
                     leftToRight: Math.abs(sourceLeftX - targetRightX),
@@ -285,7 +291,13 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                     default:
                         return { sourceSide: 'left', targetSide: 'left' };
                 }
-            }, [sourceLeftX, sourceRightX, targetLeftX, targetRightX]);
+            }, [
+                loopSide,
+                sourceLeftX,
+                sourceRightX,
+                targetLeftX,
+                targetRightX,
+            ]);
 
             // The lane keeps this edge off the other edges of its corridor
             const sourceTableX = sourceNode?.internals.positionAbsolute.x ?? 0;

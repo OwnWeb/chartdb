@@ -8,7 +8,12 @@ import {
 } from '@/lib/domain/db-table';
 import { bridgesBetween } from './relationship-bridges';
 import { routedLinks } from './relationship-lanes';
-import type { Box, LayoutLink, Point } from './relationship-route';
+import {
+    LEFT,
+    type Box,
+    type LayoutLink,
+    type Point,
+} from './relationship-route';
 
 export const boxOf = (table: DBTable): Box => ({
     x: table.x,
@@ -103,6 +108,8 @@ export const linksBetween = (
 
 /** What the canvas needs to draw a relationship among the others. */
 export interface RelationshipDrawing {
+    /** The side of its tables a loop runs along, when not the usual one. */
+    loopSide?: 'left' | 'right';
     /** How far its vertical part moves sideways, see laneOffsets. */
     laneOffset?: number;
     /** Where it jumps over another relationship. */
@@ -135,10 +142,11 @@ export const relationshipDrawings = ({
     const jumpedOver = new Set(bridges.map(({ under }) => under.link));
 
     return new Map(
-        routed.flatMap(({ link, route, laneX }) => {
+        routed.flatMap(({ link, route, loopSide, laneX }) => {
             const turnX =
                 laneX ?? (jumpedOver.has(link) ? route.turnX : undefined);
             const drawing: RelationshipDrawing = {
+                loopSide: loopSide && (loopSide === LEFT ? 'left' : 'right'),
                 laneOffset:
                     turnX === undefined || route.turnX === undefined
                         ? undefined
@@ -148,6 +156,7 @@ export const relationshipDrawings = ({
                     .map(({ point }) => point),
             };
             const isDrawnAsBefore =
+                drawing.loopSide === undefined &&
                 drawing.laneOffset === undefined &&
                 drawing.bridges.length === 0;
 

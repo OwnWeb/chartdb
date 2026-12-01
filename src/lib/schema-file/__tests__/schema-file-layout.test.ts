@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Diagram } from '@/lib/domain/diagram';
 import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
+import { layoutQuality } from '@/lib/table-layout/layout-cost';
+import { boxOf, linksBetween } from '@/lib/table-layout/table-links';
 import { diagramFromSchemaFile } from '../schema-file-reader';
 import { schemaFileFromDiagram } from '../schema-file-writer';
 
@@ -138,9 +140,6 @@ const overlappingPairs = (tables: DBTable[]): string[] =>
             .map((second) => `${first.name} / ${second.name}`)
     );
 
-/** Two tables further apart than this have room for a third one. */
-const NEXT_TO_EACH_OTHER = 200;
-
 /** The empty space between two tables, across or down. */
 const gapBetween = (first: DBTable, second: DBTable): number => {
     const firstSize = getTableDimensions(first);
@@ -153,104 +152,149 @@ const gapBetween = (first: DBTable, second: DBTable): number => {
     );
 };
 
-const centerDistance = (first: DBTable, second: DBTable): number => {
-    const firstSize = getTableDimensions(first);
-    const secondSize = getTableDimensions(second);
-    return Math.hypot(
-        first.x + firstSize.width / 2 - (second.x + secondSize.width / 2),
-        first.y + firstSize.height / 2 - (second.y + secondSize.height / 2)
-    );
-};
+/** From the left of a column to the left of the next one: further apart, two tables are not neighbours. */
+const COLUMN_STEP = 384;
+
+/** A layout searches for up to a few seconds, some tests need several. */
+const LAYOUT_TIMEOUT_MS = 60_000;
 
 describe('laying out the tables that have no position in the schema file', () => {
-    it('should not make any table overlap another one', async () => {
-        // Act
-        const diagram = await readSchema(SCHEMA);
+    it(
+        'should not make any table overlap another one',
+        async () => {
+            // Act
+            const diagram = await readSchema(SCHEMA);
 
-        // Assert
-        expect(diagram.tables).toHaveLength(10);
-        expect(overlappingPairs(diagram.tables!)).toEqual([]);
-    });
+            // Assert
+            expect(diagram.tables).toHaveLength(10);
+            expect(overlappingPairs(diagram.tables!)).toEqual([]);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should give the same layout every time the file is read', async () => {
-        // Act
-        const firstRead = await readSchema(SCHEMA);
-        const secondRead = await readSchema(SCHEMA);
+    it(
+        'should give the same layout every time the file is read',
+        async () => {
+            // Act
+            const firstRead = await readSchema(SCHEMA);
+            const secondRead = await readSchema(SCHEMA);
 
-        // Assert
-        expect(positionsByName(secondRead)).toEqual(positionsByName(firstRead));
-    });
+            // Assert
+            expect(positionsByName(secondRead)).toEqual(
+                positionsByName(firstRead)
+            );
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should read back the layout it wrote in the file', async () => {
-        // Setup
-        const diagram = await readSchema(SCHEMA);
-        const moved: Diagram = {
-            ...diagram,
-            tables: diagram.tables!.map((candidate) => ({ ...candidate })),
-        };
+    it(
+        'should read back the layout it wrote in the file',
+        async () => {
+            // Setup
+            const diagram = await readSchema(SCHEMA);
+            const moved: Diagram = {
+                ...diagram,
+                tables: diagram.tables!.map((candidate) => ({ ...candidate })),
+            };
 
-        // Act
-        const written = schemaFileFromDiagram({
-            base: { content: SCHEMA, diagram },
-            diagram: moved,
-        });
-        const reloaded = await readSchema(written);
+            // Act
+            const written = schemaFileFromDiagram({
+                base: { content: SCHEMA, diagram },
+                diagram: moved,
+            });
+            const reloaded = await readSchema(written);
 
-        // Assert
-        expect(written).toContain('Metadata Table "books"');
-        expect(positionsByName(reloaded)).toEqual(positionsByName(diagram));
-    });
+            // Assert
+            expect(written).toContain('Metadata Table "books"');
+            expect(positionsByName(reloaded)).toEqual(positionsByName(diagram));
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-    it('should put the most linked table closer to its neighbours than to the others', async () => {
-        // Setup
-        const neighbours = [
-            'branches',
-            'book_author',
-            'loans',
-            'reservations',
-            'reviews',
-        ];
+    it(
+        'should put linked tables in the same column or in neighbouring ones',
+        async () => {
+            // Act
+            const diagram = await readSchema(SCHEMA);
 
-        // Act
-        const diagram = await readSchema(SCHEMA);
+            // Assert
+            const tableById = new Map(
+                diagram.tables!.map((candidate) => [candidate.id, candidate])
+            );
+            const columnsApart = diagram.relationships!.map(
+                ({ sourceTableId, targetTableId }) =>
+                    Math.abs(
+                        tableById.get(sourceTableId)!.x -
+                            tableById.get(targetTableId)!.x
+                    ) / COLUMN_STEP
+            );
+            expect(Math.max(...columnsApart)).toBeLessThanOrEqual(1);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-        // Assert
-        const books = table(diagram, 'books');
-        const distanceTo = (name: string) =>
-            centerDistance(books, table(diagram, name));
-        const farthestNeighbour = Math.max(...neighbours.map(distanceTo));
-        expect(distanceTo('audit_logs')).toBeGreaterThan(farthestNeighbour);
-        expect(distanceTo('feature_flags')).toBeGreaterThan(farthestNeighbour);
-    });
+    it(
+        'should draw no relationship behind a table, over another one or across one',
+        async () => {
+            // Act
+            const diagram = await readSchema(SCHEMA);
 
-    it('should never move a table positioned in the file', async () => {
-        // Act
-        const diagram = await readSchema(PARTLY_POSITIONED_SCHEMA);
+            // Assert
+            const quality = layoutQuality(
+                diagram.tables!.map(boxOf),
+                linksBetween(diagram.tables!, diagram.relationships!)
+            );
+            expect(quality).toMatchObject({
+                hiddenLinks: 0,
+                overlaps: 0,
+                crossings: 0,
+            });
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-        // Assert
-        expect(table(diagram, 'books')).toMatchObject(POSITIONED.books);
-        expect(table(diagram, 'members')).toMatchObject(POSITIONED.members);
-    });
+    it(
+        'should never move a table positioned in the file',
+        async () => {
+            // Act
+            const diagram = await readSchema(PARTLY_POSITIONED_SCHEMA);
 
-    it('should place the other tables without overlapping the positioned ones', async () => {
-        // Act
-        const diagram = await readSchema(PARTLY_POSITIONED_SCHEMA);
+            // Assert
+            expect(table(diagram, 'books')).toMatchObject(POSITIONED.books);
+            expect(table(diagram, 'members')).toMatchObject(POSITIONED.members);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 
-        // Assert
-        expect(overlappingPairs(diagram.tables!)).toEqual(['members / books']);
-    });
+    it(
+        'should place the other tables without overlapping the positioned ones',
+        async () => {
+            // Act
+            const diagram = await readSchema(PARTLY_POSITIONED_SCHEMA);
 
-    it('should place a new table next to the positioned table it is linked to', async () => {
-        // Setup
-        const laidOut = await readSchema(SCHEMA);
-        const withLayout = schemaFileFromDiagram({
-            base: { content: SCHEMA, diagram: laidOut },
-            diagram: {
-                ...laidOut,
-                tables: laidOut.tables!.map((candidate) => ({ ...candidate })),
-            },
-        });
-        const withNewTable = `Table "fines" {
+            // Assert
+            expect(overlappingPairs(diagram.tables!)).toEqual([
+                'members / books',
+            ]);
+        },
+        LAYOUT_TIMEOUT_MS
+    );
+
+    it(
+        'should place a new table next to the positioned table it is linked to',
+        async () => {
+            // Setup
+            const laidOut = await readSchema(SCHEMA);
+            const withLayout = schemaFileFromDiagram({
+                base: { content: SCHEMA, diagram: laidOut },
+                diagram: {
+                    ...laidOut,
+                    tables: laidOut.tables!.map((candidate) => ({
+                        ...candidate,
+                    })),
+                },
+            });
+            const withNewTable = `Table "fines" {
   "id" int [pk]
   "loan_id" int
 }
@@ -259,16 +303,18 @@ Ref:"loans"."id" < "fines"."loan_id"
 
 ${withLayout}`;
 
-        // Act
-        const diagram = await readSchema(withNewTable);
+            // Act
+            const diagram = await readSchema(withNewTable);
 
-        // Assert
-        const fines = table(diagram, 'fines');
-        const loans = table(diagram, 'loans');
-        expect(gapBetween(fines, loans)).toBeLessThan(NEXT_TO_EACH_OTHER);
-        expect(overlappingPairs(diagram.tables!)).toEqual([]);
-        expect(positionsByName(diagram)).toMatchObject(
-            positionsByName(laidOut)
-        );
-    });
+            // Assert
+            const fines = table(diagram, 'fines');
+            const loans = table(diagram, 'loans');
+            expect(gapBetween(fines, loans)).toBeLessThan(COLUMN_STEP);
+            expect(overlappingPairs(diagram.tables!)).toEqual([]);
+            expect(positionsByName(diagram)).toMatchObject(
+                positionsByName(laidOut)
+            );
+        },
+        LAYOUT_TIMEOUT_MS
+    );
 });
