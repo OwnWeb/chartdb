@@ -70,6 +70,11 @@ export const useSchemaFileSync = () => {
                 diagram,
             };
             await updateDiagramData(diagram, { forceUpdateStorage: true });
+            // React has not rendered the new diagram yet. A save queued in the
+            // meantime would take the previous one for the displayed diagram,
+            // find it stale and read the file again: for ever, as soon as
+            // reading takes longer than the save delay.
+            currentDiagramRef.current = diagram;
             setInitialDiagram(diagram);
         },
         [updateDiagramData]
