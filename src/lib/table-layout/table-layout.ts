@@ -1,5 +1,7 @@
+import type { Area } from '@/lib/domain/area';
 import type { DBRelationship } from '@/lib/domain/db-relationship';
 import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
+import { findContainingArea } from '@/lib/utils/area-utils';
 import { arrangeInColumns, COLUMN_GAP, ROW_GAP } from './column-layout';
 import {
     boxesOverlap,
@@ -15,30 +17,38 @@ const TABLE_GAP: Size = { width: COLUMN_GAP, height: ROW_GAP };
 const FREE_POSITION_STEP = 20;
 const ORIGIN: Point = { x: 0, y: 0 };
 
-/** The boxes placed so far, by table index. */
+/**
+ * The boxes placed so far, by table index. The obstacles come after the
+ * tables: no link leads to them, every table placed later avoids them.
+ */
 type PlacedBoxes = (Box | undefined)[];
 
 /**
  * Gives a position to the tables that have none: linked tables close to each
  * other, no overlap. Positioned tables never move, the others are placed
- * around them.
+ * around them and around the obstacles.
  */
 export const arrangeUnpositionedTables = ({
     tables,
     relationships,
     isPositioned,
+    obstacles = [],
 }: {
     tables: DBTable[];
     relationships: DBRelationship[];
     isPositioned: (table: DBTable) => boolean;
+    obstacles?: Box[];
 }): DBTable[] => {
     const sizes = tables.map(getTableDimensions);
     const links = linksBetween(tables, relationships);
-    const placed: PlacedBoxes = tables.map((table, index) =>
-        isPositioned(table)
-            ? { x: table.x, y: table.y, ...sizes[index] }
-            : undefined
-    );
+    const placed: PlacedBoxes = [
+        ...tables.map((table, index) =>
+            isPositioned(table)
+                ? { x: table.x, y: table.y, ...sizes[index] }
+                : undefined
+        ),
+        ...obstacles,
+    ];
     const groups = groupsOfLinkedTables(placed, links);
     const isLinkedToPlaced = (group: number[]) =>
         links.some((link) => linkedPlacedBox(link, group, placed));
@@ -61,6 +71,26 @@ export const arrangeUnpositionedTables = ({
             : { ...table, x: placed[index]!.x, y: placed[index]!.y }
     );
 };
+
+/**
+ * Lays out a whole diagram again. A table inside an area stays where it is,
+ * so that the area keeps its content, and no other table is put on an area.
+ */
+export const arrangeTables = ({
+    tables,
+    relationships,
+    areas = [],
+}: {
+    tables: DBTable[];
+    relationships: DBRelationship[];
+    areas?: Area[];
+}): DBTable[] =>
+    arrangeUnpositionedTables({
+        tables,
+        relationships,
+        isPositioned: (table) => findContainingArea(table, areas) !== null,
+        obstacles: areas,
+    });
 
 /** Unplaced tables, grouped when a chain of links joins them. */
 const groupsOfLinkedTables = (

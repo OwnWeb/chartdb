@@ -9,7 +9,7 @@ import React, {
 import type { CanvasContext, CanvasEvent } from './canvas-context';
 import { canvasContext } from './canvas-context';
 import { useChartDB } from '@/hooks/use-chartdb';
-import { adjustTablePositions } from '@/lib/domain/db-table';
+import { arrangeTables } from '@/lib/table-layout/table-layout';
 import { relationshipLaneOffsets } from '@/lib/table-layout/table-links';
 import { useReactFlow } from '@xyflow/react';
 import {
@@ -122,11 +122,10 @@ export const CanvasProvider = ({ children }: CanvasProviderProps) => {
                 updateHistory: true,
             }
         ) => {
-            const newTables = adjustTablePositions({
+            const newTables = arrangeTables({
                 relationships,
                 tables: visibleTables,
                 areas,
-                mode: 'all',
             });
 
             const updatedOverlapGraph = findOverlappingTables({
