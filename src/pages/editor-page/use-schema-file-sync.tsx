@@ -91,10 +91,17 @@ export const useSchemaFileSync = () => {
                 if (error instanceof SchemaFileConflictError) {
                     return null;
                 }
-                throw error;
+                // A file that cannot be written still opens: only saving fails.
+                console.error(error);
+                toast({
+                    title: t('schema_file.error.title'),
+                    description: String(error),
+                    variant: 'destructive',
+                });
+                return { content: file.content, hash: file.hash };
             }
         },
-        []
+        [t, toast]
     );
 
     const loadDiskFile = useCallback(async () => {
@@ -106,13 +113,15 @@ export const useSchemaFileSync = () => {
                 continue;
             }
 
+            await updateDiagramData(diagram, { forceUpdateStorage: true });
+            // Set once the diagram is in place: an edit of the previous diagram
+            // made while it was stored must not be saved against this read.
             generationRef.current += 1;
             snapshotRef.current = {
                 ...settled,
                 diagram,
                 generation: generationRef.current,
             };
-            await updateDiagramData(diagram, { forceUpdateStorage: true });
             // React has not rendered the new diagram yet: a disk notification
             // handled meanwhile must compare the file with this one.
             currentDiagramRef.current = diagram;

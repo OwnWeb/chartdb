@@ -30,17 +30,19 @@ const SHAKEN_TABLES = 3;
 /** A small schema stops being shaken long before the budget is spent. */
 const MAX_SHAKES_WITHOUT_GAIN = 12;
 
-/**
- * What is left of MAX_SEARCH_WORK. One budget is shared by every group of
- * linked tables of a layout, or a schema made of many unlinked modules would
- * get the full budget once per module.
- */
+/** What is left of the work a search may do. */
 export interface SearchBudget {
     workLeft: number;
 }
 
-export const newSearchBudget = (): SearchBudget => ({
-    workLeft: MAX_SEARCH_WORK,
+/**
+ * The groups of linked tables of a layout share MAX_SEARCH_WORK, each in
+ * proportion to its tables: a full budget per group would freeze the tab on a
+ * schema made of many modules, and a budget spent by the first group would
+ * stack the others in a single column.
+ */
+export const searchBudgetFor = (shareOfLayout: number): SearchBudget => ({
+    workLeft: Math.round(MAX_SEARCH_WORK * shareOfLayout),
 });
 
 /** Tables by index, stacked from top to bottom. */
@@ -368,7 +370,7 @@ const shaken = (
 export const arrangeInColumns = (
     sizes: Size[],
     links: LayoutLink[],
-    budget: SearchBudget = newSearchBudget()
+    budget: SearchBudget = searchBudgetFor(1)
 ): Box[] => {
     const improve = (columns: Columns) =>
         refineColumns(columns, sizes, links, budget);

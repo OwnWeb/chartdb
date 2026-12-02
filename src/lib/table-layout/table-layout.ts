@@ -5,8 +5,8 @@ import { findContainingArea } from '@/lib/utils/area-utils';
 import {
     arrangeInColumns,
     COLUMN_GAP,
-    newSearchBudget,
     ROW_GAP,
+    searchBudgetFor,
     type SearchBudget,
 } from './column-layout';
 import {
@@ -62,12 +62,18 @@ export const arrangeUnpositionedTables = ({
     groups
         .filter(isLinkedToPlaced)
         .forEach((group) => placeNearLinkedTables(group, sizes, links, placed));
-    const budget = newSearchBudget();
-    groups
-        .filter((group) => group.length > 1 && !placed[group[0]])
-        .forEach((group) =>
-            placeAsColumns(group, { sizes, links, placed, budget })
-        );
+    const groupsAsColumns = groups.filter(
+        (group) => group.length > 1 && !placed[group[0]]
+    );
+    const tablesAsColumns = groupsAsColumns.flat().length;
+    groupsAsColumns.forEach((group) =>
+        placeAsColumns(group, {
+            sizes,
+            links,
+            placed,
+            budget: searchBudgetFor(group.length / tablesAsColumns),
+        })
+    );
     placeAsGrid(
         groups.flat().filter((table) => !placed[table]),
         sizes,
