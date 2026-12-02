@@ -12,7 +12,6 @@ import {
     saveSchemaFile,
 } from '@/lib/schema-file/schema-file-client';
 import { SCHEMA_FILE_DIAGRAM_ID } from '@/lib/schema-file/schema-file-model';
-import type { SchemaFileResponse } from '@/lib/schema-file/schema-file-protocol';
 import { diagramFromSchemaFile } from '@/lib/schema-file/schema-file-reader';
 import {
     schemaFileFromDiagram,
@@ -21,8 +20,6 @@ import {
 } from '@/lib/schema-file/schema-file-writer';
 
 const SAVE_DELAY_MS = 800;
-/** Reading again after the file changed under a load, then giving up. */
-const MAX_LOAD_ATTEMPTS = 3;
 
 interface DiskSnapshot extends SchemaFileSnapshot {
     hash: string;
@@ -67,69 +64,34 @@ export const useSchemaFileSync = () => {
     );
 
     /**
-     * Positions computed for tables the file does not place are written at
-     * once: until they are, the untouched diagram would differ from the file
-     * and a disk change would be taken for a conflict. Returns null when the
-     * file changed meanwhile.
+     * Nothing is written while loading: the file keeps its text (comments,
+     * formatting) until the user edits the diagram. The snapshot holds the
+     * file as the editor would write it, so that an untouched diagram, whose
+     * computed positions are not in the file yet, is not taken for an edit.
      */
-    const settleComputedLayout = useCallback(
-        async (file: SchemaFileResponse, diagram: Diagram) => {
-            const content = schemaFileFromDiagram({
-                base: { content: file.content, diagram },
-                diagram,
-            });
-            if (content === file.content) {
-                return { content, hash: file.hash };
-            }
-
-            try {
-                return {
-                    content,
-                    hash: await saveSchemaFile(content, file.hash),
-                };
-            } catch (error) {
-                if (error instanceof SchemaFileConflictError) {
-                    return null;
-                }
-                // A file that cannot be written still opens: only saving fails.
-                console.error(error);
-                toast({
-                    title: t('schema_file.error.title'),
-                    description: String(error),
-                    variant: 'destructive',
-                });
-                return { content: file.content, hash: file.hash };
-            }
-        },
-        [t, toast]
-    );
-
     const loadDiskFile = useCallback(async () => {
-        for (let attempt = 1; attempt <= MAX_LOAD_ATTEMPTS; attempt++) {
-            const file = await fetchSchemaFile();
-            const diagram = await diagramFromSchemaFile(file);
-            const settled = await settleComputedLayout(file, diagram);
-            if (!settled) {
-                continue;
-            }
+        const file = await fetchSchemaFile();
+        const diagram = await diagramFromSchemaFile(file);
+        const writtenContent = schemaFileFromDiagram({
+            base: { content: file.content, diagram },
+            diagram,
+        });
 
-            await updateDiagramData(diagram, { forceUpdateStorage: true });
-            // Set once the diagram is in place: an edit of the previous diagram
-            // made while it was stored must not be saved against this read.
-            generationRef.current += 1;
-            snapshotRef.current = {
-                ...settled,
-                diagram,
-                generation: generationRef.current,
-            };
-            // React has not rendered the new diagram yet: a disk notification
-            // handled meanwhile must compare the file with this one.
-            currentDiagramRef.current = diagram;
-            setInitialDiagram(diagram);
-            return;
-        }
-        throw new Error('The schema file keeps changing while it is read');
-    }, [settleComputedLayout, updateDiagramData]);
+        await updateDiagramData(diagram, { forceUpdateStorage: true });
+        // Set once the diagram is in place: an edit of the previous diagram
+        // made while it was stored must not be saved against this read.
+        generationRef.current += 1;
+        snapshotRef.current = {
+            content: writtenContent,
+            hash: file.hash,
+            diagram,
+            generation: generationRef.current,
+        };
+        // React has not rendered the new diagram yet: a disk notification
+        // handled meanwhile must compare the file with this one.
+        currentDiagramRef.current = diagram;
+        setInitialDiagram(diagram);
+    }, [updateDiagramData]);
 
     const reloadFromDisk = useCallback(
         () => enqueue(loadDiskFile),
