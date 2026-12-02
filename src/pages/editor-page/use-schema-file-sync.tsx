@@ -21,9 +21,13 @@ import {
 } from '@/lib/schema-file/schema-file-writer';
 
 const SAVE_DELAY_MS = 800;
+/** Reading again after the file changed under a load, then giving up. */
+const MAX_LOAD_ATTEMPTS = 3;
 
 interface DiskSnapshot extends SchemaFileSnapshot {
     hash: string;
+    /** Counts the reads of the file: a save prepared before a read is dropped. */
+    generation: number;
 }
 
 /**
@@ -43,6 +47,7 @@ export const useSchemaFileSync = () => {
     const navigate = useNavigate();
 
     const snapshotRef = useRef<DiskSnapshot>();
+    const generationRef = useRef(0);
     const currentDiagramRef = useRef(currentDiagram);
     const queueRef = useRef<Promise<void>>(Promise.resolve());
     currentDiagramRef.current = currentDiagram;
@@ -61,31 +66,68 @@ export const useSchemaFileSync = () => {
         [t, toast]
     );
 
-    const loadDiskFile = useCallback(
-        async (file: SchemaFileResponse) => {
-            const diagram = await diagramFromSchemaFile(file);
-            snapshotRef.current = {
-                content: file.content,
-                hash: file.hash,
+    /**
+     * Positions computed for tables the file does not place are written at
+     * once: until they are, the untouched diagram would differ from the file
+     * and a disk change would be taken for a conflict. Returns null when the
+     * file changed meanwhile.
+     */
+    const settleComputedLayout = useCallback(
+        async (file: SchemaFileResponse, diagram: Diagram) => {
+            const content = schemaFileFromDiagram({
+                base: { content: file.content, diagram },
                 diagram,
-            };
-            await updateDiagramData(diagram, { forceUpdateStorage: true });
-            // React has not rendered the new diagram yet. A save queued in the
-            // meantime would take the previous one for the displayed diagram,
-            // find it stale and read the file again: for ever, as soon as
-            // reading takes longer than the save delay.
-            currentDiagramRef.current = diagram;
-            setInitialDiagram(diagram);
+            });
+            if (content === file.content) {
+                return { content, hash: file.hash };
+            }
+
+            try {
+                return {
+                    content,
+                    hash: await saveSchemaFile(content, file.hash),
+                };
+            } catch (error) {
+                if (error instanceof SchemaFileConflictError) {
+                    return null;
+                }
+                throw error;
+            }
         },
-        [updateDiagramData]
+        []
     );
 
+    const loadDiskFile = useCallback(async () => {
+        for (let attempt = 1; attempt <= MAX_LOAD_ATTEMPTS; attempt++) {
+            const file = await fetchSchemaFile();
+            const diagram = await diagramFromSchemaFile(file);
+            const settled = await settleComputedLayout(file, diagram);
+            if (!settled) {
+                continue;
+            }
+
+            generationRef.current += 1;
+            snapshotRef.current = {
+                ...settled,
+                diagram,
+                generation: generationRef.current,
+            };
+            await updateDiagramData(diagram, { forceUpdateStorage: true });
+            // React has not rendered the new diagram yet: a disk notification
+            // handled meanwhile must compare the file with this one.
+            currentDiagramRef.current = diagram;
+            setInitialDiagram(diagram);
+            return;
+        }
+        throw new Error('The schema file keeps changing while it is read');
+    }, [settleComputedLayout, updateDiagramData]);
+
     const reloadFromDisk = useCallback(
-        () => enqueue(async () => loadDiskFile(await fetchSchemaFile())),
+        () => enqueue(loadDiskFile),
         [enqueue, loadDiskFile]
     );
 
-    /** A stale diagram has no edits of its own: the disk version wins. */
+    /** A diagram that cannot be compared with the file has no edits to keep. */
     const hasUnsavedEdits = useCallback(() => {
         const snapshot = snapshotRef.current;
         if (!snapshot) {
@@ -108,24 +150,10 @@ export const useSchemaFileSync = () => {
     }, []);
 
     /**
-     * A save queued before a reload carries an outdated diagram and is
-     * dropped. Only when the displayed diagram is itself outdated (another tab
-     * replaced it) is the file read again.
+     * A diagram that shares no table with the file (another tab replaced it,
+     * or the DBML panel replaced every table) cannot be written without loss:
+     * the file is read again, and the user is told the edit was not saved.
      */
-    const isDisplayedDiagramStale = useCallback((snapshot: DiskSnapshot) => {
-        const displayed = currentDiagramRef.current;
-        if (displayed.id !== SCHEMA_FILE_DIAGRAM_ID) {
-            return false;
-        }
-        try {
-            schemaFileFromDiagram({ base: snapshot, diagram: displayed });
-            return false;
-        } catch (error) {
-            return error instanceof StaleDiagramError;
-        }
-    }, []);
-
-    /** A stale diagram is never written. */
     const writeDiagram = useCallback(
         async (diagram: Diagram, baseHash: string) => {
             const snapshot = snapshotRef.current as DiskSnapshot;
@@ -136,9 +164,12 @@ export const useSchemaFileSync = () => {
                 if (!(error instanceof StaleDiagramError)) {
                     throw error;
                 }
-                if (isDisplayedDiagramStale(snapshot)) {
-                    await loadDiskFile(await fetchSchemaFile());
-                }
+                toast({
+                    title: t('schema_file.stale.title'),
+                    description: t('schema_file.stale.description'),
+                    variant: 'destructive',
+                });
+                await loadDiskFile();
                 return;
             }
             if (content === snapshot.content) {
@@ -147,9 +178,9 @@ export const useSchemaFileSync = () => {
             }
 
             const hash = await saveSchemaFile(content, baseHash);
-            snapshotRef.current = { content, hash, diagram };
+            snapshotRef.current = { ...snapshot, content, hash, diagram };
         },
-        [isDisplayedDiagramStale, loadDiskFile]
+        [loadDiskFile, t, toast]
     );
 
     const askAboutConflict = useCallback(() => {
@@ -170,11 +201,12 @@ export const useSchemaFileSync = () => {
         });
     }, [enqueue, reloadFromDisk, showAlert, t, writeDiagram]);
 
+    /** Dropped when the file was read again after the save was prepared. */
     const save = useCallback(
-        (diagram: Diagram) =>
+        (diagram: Diagram, generation: number) =>
             enqueue(async () => {
                 const snapshot = snapshotRef.current;
-                if (!snapshot) {
+                if (!snapshot || snapshot.generation !== generation) {
                     return;
                 }
 
@@ -192,7 +224,7 @@ export const useSchemaFileSync = () => {
 
     useEffect(() => {
         enqueue(async () => {
-            await loadDiskFile(await fetchSchemaFile());
+            await loadDiskFile();
             navigate(`/diagrams/${SCHEMA_FILE_DIAGRAM_ID}`, { replace: true });
         });
         // Loaded once, when the editor opens.
@@ -210,22 +242,27 @@ export const useSchemaFileSync = () => {
                         askAboutConflict();
                         return;
                     }
-                    await loadDiskFile(await fetchSchemaFile());
+                    await loadDiskFile();
                 })
             ),
         [askAboutConflict, enqueue, hasUnsavedEdits, loadDiskFile]
     );
 
     useEffect(() => {
+        const snapshot = snapshotRef.current;
         if (
-            !snapshotRef.current ||
+            !snapshot ||
             currentDiagram.id !== SCHEMA_FILE_DIAGRAM_ID ||
-            currentDiagram === snapshotRef.current.diagram
+            currentDiagram === snapshot.diagram
         ) {
             return;
         }
 
-        const timer = setTimeout(() => save(currentDiagram), SAVE_DELAY_MS);
+        const generation = snapshot.generation;
+        const timer = setTimeout(
+            () => save(currentDiagram, generation),
+            SAVE_DELAY_MS
+        );
         return () => clearTimeout(timer);
     }, [currentDiagram, save]);
 

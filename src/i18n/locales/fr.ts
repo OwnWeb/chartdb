@@ -572,6 +572,11 @@ export const fr: LanguageTranslation = {
                 reload: 'Recharger',
                 keep_mine: 'Garder ma version',
             },
+            stale: {
+                title: 'Modification non enregistrée',
+                description:
+                    "Cette modification remplaçait toutes les tables du diagramme et ne pouvait pas être écrite dans le fichier sans perdre ce qu'il contient. Le fichier a été relu.",
+            },
         },
 
         on: 'Activé',

@@ -581,6 +581,11 @@ export const te: LanguageTranslation = {
                 reload: 'Reload',
                 keep_mine: 'Keep my version',
             },
+            stale: {
+                title: 'Edit not saved',
+                description:
+                    'This edit replaced every table of the diagram and could not be written to the file without losing what it holds. The file was read again.',
+            },
         },
 
         on: 'ఆన్',
