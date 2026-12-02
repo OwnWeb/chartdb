@@ -9,7 +9,7 @@ const COLUMN_SLIDES = [-256, -128, -64, 64, 128, 256];
 /**
  * Bounds the search on a large schema: every candidate layout draws its
  * links again, and arranging a diagram should not take more than a second
- * or two.
+ * or two, however many groups of linked tables it has.
  */
 const MAX_SEARCH_WORK = 400_000;
 /**
@@ -30,10 +30,18 @@ const SHAKEN_TABLES = 3;
 /** A small schema stops being shaken long before the budget is spent. */
 const MAX_SHAKES_WITHOUT_GAIN = 12;
 
-/** What is left of MAX_SEARCH_WORK, shared by the whole search. */
-interface SearchBudget {
+/**
+ * What is left of MAX_SEARCH_WORK. One budget is shared by every group of
+ * linked tables of a layout, or a schema made of many unlinked modules would
+ * get the full budget once per module.
+ */
+export interface SearchBudget {
     workLeft: number;
 }
+
+export const newSearchBudget = (): SearchBudget => ({
+    workLeft: MAX_SEARCH_WORK,
+});
 
 /** Tables by index, stacked from top to bottom. */
 interface Column {
@@ -357,8 +365,11 @@ const shaken = (
  * Lays out tables that are all linked together, directly or not. The origin
  * of the returned boxes is arbitrary.
  */
-export const arrangeInColumns = (sizes: Size[], links: LayoutLink[]): Box[] => {
-    const budget: SearchBudget = { workLeft: MAX_SEARCH_WORK };
+export const arrangeInColumns = (
+    sizes: Size[],
+    links: LayoutLink[],
+    budget: SearchBudget = newSearchBudget()
+): Box[] => {
     const improve = (columns: Columns) =>
         refineColumns(columns, sizes, links, budget);
     const starts = insertionOrders(sizes.length, links).flatMap(

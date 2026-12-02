@@ -2,7 +2,13 @@ import type { Area } from '@/lib/domain/area';
 import type { DBRelationship } from '@/lib/domain/db-relationship';
 import { getTableDimensions, type DBTable } from '@/lib/domain/db-table';
 import { findContainingArea } from '@/lib/utils/area-utils';
-import { arrangeInColumns, COLUMN_GAP, ROW_GAP } from './column-layout';
+import {
+    arrangeInColumns,
+    COLUMN_GAP,
+    newSearchBudget,
+    ROW_GAP,
+    type SearchBudget,
+} from './column-layout';
 import {
     boxesOverlap,
     type Box,
@@ -56,9 +62,12 @@ export const arrangeUnpositionedTables = ({
     groups
         .filter(isLinkedToPlaced)
         .forEach((group) => placeNearLinkedTables(group, sizes, links, placed));
+    const budget = newSearchBudget();
     groups
         .filter((group) => group.length > 1 && !placed[group[0]])
-        .forEach((group) => placeAsColumns(group, sizes, links, placed));
+        .forEach((group) =>
+            placeAsColumns(group, { sizes, links, placed, budget })
+        );
     placeAsGrid(
         groups.flat().filter((table) => !placed[table]),
         sizes,
@@ -254,11 +263,16 @@ const placeBlock = (
     });
 };
 
+interface ColumnsPlacement {
+    sizes: Size[];
+    links: LayoutLink[];
+    placed: PlacedBoxes;
+    budget: SearchBudget;
+}
+
 const placeAsColumns = (
     group: number[],
-    sizes: Size[],
-    links: LayoutLink[],
-    placed: PlacedBoxes
+    { sizes, links, placed, budget }: ColumnsPlacement
 ): void => {
     const groupLinks = links
         .filter((link) => group.includes(link.source))
@@ -269,7 +283,8 @@ const placeAsColumns = (
         }));
     const boxes = arrangeInColumns(
         group.map((table) => sizes[table]),
-        groupLinks
+        groupLinks,
+        budget
     );
     const alreadyPlaced = placedBoxes(placed);
     const bounds = alreadyPlaced.length > 0 ? boundsOf(alreadyPlaced) : null;
