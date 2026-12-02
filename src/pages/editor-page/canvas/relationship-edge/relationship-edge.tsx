@@ -22,6 +22,9 @@ import { useCanvas } from '@/hooks/use-canvas';
 import { EditRelationshipPopover } from './edit-relationship-popover';
 import { EllipsisIcon } from 'lucide-react';
 
+/** Radius of the turns of a relationship line, as ChartDB draws them. */
+const CORNER_RADIUS = 14;
+
 export type RelationshipEdgeType = Edge<
     {
         relationship: DBRelationship;
@@ -362,7 +365,7 @@ export const RelationshipEdge: React.FC<EdgeProps<RelationshipEdgeType>> =
                     targetY: roundedTargetY,
                     borderRadius: drawing?.bridges.length
                         ? BRIDGED_CORNER_RADIUS
-                        : 14,
+                        : CORNER_RADIUS,
                     sourcePosition:
                         sourceSide === 'left' ? Position.Left : Position.Right,
                     targetPosition:

@@ -177,7 +177,9 @@ describe('laying out the tables that have no position in the schema file', () =>
         async () => {
             // Act
             const firstRead = await readSchema(SCHEMA);
-            const secondRead = await readSchema(SCHEMA);
+            // Another content string, so that the reader does not hand back
+            // the layout it kept from the first read.
+            const secondRead = await readSchema(`${SCHEMA}\n`);
 
             // Assert
             expect(positionsByName(secondRead)).toEqual(
