@@ -2,7 +2,6 @@ import type { Area } from '@/lib/domain/area';
 import type { DBCustomType } from '@/lib/domain/db-custom-type';
 import { DBCustomTypeKind } from '@/lib/domain/db-custom-type';
 import type { Cardinality, DBRelationship } from '@/lib/domain/db-relationship';
-import type { DBTable } from '@/lib/domain/db-table';
 import type { Diagram } from '@/lib/domain/diagram';
 import type { Note } from '@/lib/domain/note';
 import {
@@ -24,11 +23,6 @@ export interface SchemaFileSnapshot {
     diagram: Diagram;
 }
 
-/**
- * Writes the diagram back into the schema file. The file is parsed again and
- * only the differences between the snapshot diagram and the current one are
- * applied, so that everything ChartDB does not model is kept.
- */
 export class StaleDiagramError extends Error {
     constructor() {
         super('The diagram does not come from the schema file snapshot');
@@ -51,6 +45,11 @@ const assertComesFromSnapshot = (base: Diagram, diagram: Diagram): void => {
     }
 };
 
+/**
+ * Writes the diagram back into the schema file. The file is parsed again and
+ * only the differences between the snapshot diagram and the current one are
+ * applied, so that everything ChartDB does not model is kept.
+ */
 export const schemaFileFromDiagram = ({
     base,
     diagram,
@@ -77,7 +76,7 @@ export const schemaFileFromDiagram = ({
         diagram.relationships ?? [],
         idMaps
     );
-    syncAreas(editor, base.diagram.areas ?? [], diagram, idMaps);
+    syncAreas(editor, base.diagram, diagram, idMaps);
     syncStickyNotes(editor, base.diagram.notes ?? [], diagram.notes ?? []);
 
     return exportSchemaFile(editor.model);
@@ -234,13 +233,19 @@ const writeGeometry = (
     target.metadata = metadata;
 };
 
-/** Areas are written as table groups holding the tables drawn inside them. */
+/**
+ * Areas are written as table groups. A table changes group only when the user
+ * moved it or edited one of its areas: the canvas also reassigns tables to
+ * areas by geometry on its own, which would otherwise rewrite the groups of a
+ * file just opened.
+ */
 const syncAreas = (
     editor: SchemaFileModelEditor,
-    baseAreas: Area[],
+    baseDiagram: Diagram,
     diagram: Diagram,
     { tableIds }: ModelIdMaps
 ): void => {
+    const baseAreas = baseDiagram.areas ?? [];
     const areas = diagram.areas ?? [];
 
     baseAreas
@@ -259,17 +264,55 @@ const syncAreas = (
         ])
     );
 
-    (diagram.tables ?? []).forEach((table: DBTable) => {
-        const tableId = tableIds.get(table.id);
-        if (tableId === undefined) {
-            return;
-        }
+    const editedAreaIds = editedAreas(baseAreas, areas);
+    const baseTables = baseDiagram.tables ?? [];
+    const isAreaEdited = (areaId: string | null | undefined) =>
+        !!areaId && editedAreaIds.has(areaId);
 
-        const groupId = table.parentAreaId
-            ? groupIdsByArea.get(table.parentAreaId)
-            : undefined;
-        editor.setTableGroup(tableId, groupId ?? null);
+    (diagram.tables ?? [])
+        .filter((table) => {
+            const baseTable = baseTables.find(
+                (candidate) => candidate.id === table.id
+            );
+            return (
+                !baseTable ||
+                baseTable.x !== table.x ||
+                baseTable.y !== table.y ||
+                isAreaEdited(table.parentAreaId) ||
+                isAreaEdited(baseTable.parentAreaId)
+            );
+        })
+        .forEach((table) => {
+            const tableId = tableIds.get(table.id);
+            if (tableId === undefined) {
+                return;
+            }
+
+            const groupId = table.parentAreaId
+                ? groupIdsByArea.get(table.parentAreaId)
+                : undefined;
+            editor.setTableGroup(tableId, groupId ?? null);
+        });
+};
+
+/** Areas created, removed, moved or resized since the snapshot. */
+const editedAreas = (baseAreas: Area[], areas: Area[]): Set<string> => {
+    const sameShape = (left: Area, right: Area) =>
+        left.x === right.x &&
+        left.y === right.y &&
+        left.width === right.width &&
+        left.height === right.height;
+    const removed = baseAreas.filter(
+        (baseArea) => !areas.some((area) => area.id === baseArea.id)
+    );
+    const createdOrReshaped = areas.filter((area) => {
+        const baseArea = baseAreas.find(
+            (candidate) => candidate.id === area.id
+        );
+        return !baseArea || !sameShape(baseArea, area);
     });
+
+    return new Set([...removed, ...createdOrReshaped].map((area) => area.id));
 };
 
 const resolveTableGroup = (

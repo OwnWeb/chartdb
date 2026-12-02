@@ -426,3 +426,40 @@ describe('writing a diagram that does not come from the snapshot', () => {
         expect(written).not.toMatch(/^Table "/m);
     });
 });
+
+describe('writing table groups', () => {
+    it('should keep a group member the canvas took out of its area by itself', async () => {
+        // Setup
+        const diagram = await readSchema(SCHEMA);
+        const reassignedByCanvas = editTable(diagram, 'orders', (orders) => ({
+            ...orders,
+            parentAreaId: null,
+        }));
+
+        // Act
+        const written = write(SCHEMA, diagram, reassignedByCanvas);
+
+        // Assert
+        expect(written).toContain(
+            'TableGroup "sales" [color: #00ff00] {\n  "customers"\n  "orders"\n}'
+        );
+    });
+
+    it('should take a table the user moved out of its area out of the group', async () => {
+        // Setup
+        const diagram = await readSchema(SCHEMA);
+        const movedOut = editTable(diagram, 'orders', (orders) => ({
+            ...orders,
+            x: 2000,
+            parentAreaId: null,
+        }));
+
+        // Act
+        const written = write(SCHEMA, diagram, movedOut);
+
+        // Assert
+        expect(written).toContain(
+            'TableGroup "sales" [color: #00ff00] {\n  "customers"\n}'
+        );
+    });
+});
